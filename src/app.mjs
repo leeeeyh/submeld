@@ -17,6 +17,8 @@ import { advancedService } from './services/advanced.mjs';
 import { archivedItemsService } from './services/archived-items.mjs';
 import { sharingService } from './services/sharing.mjs';
 import { createProfileValidator } from './services/profile-validation.mjs';
+import { createExitProbe } from './services/exit-probe.mjs';
+import { nodeStatusService } from './services/node-status.mjs';
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', '::1', 'localhost', '[::1]']);
 const TOKEN = /^[a-zA-Z0-9_-]{43}$/;
@@ -33,6 +35,7 @@ export function createApp(options = {}) {
     compatibilityToken = '',
     advancedOptions = {},
     mihomoBinary = '',
+    exitProbe = createExitProbe(mihomoBinary),
     mihomoDataDirectory,
     validateClash = createProfileValidator({
       binary: mihomoBinary,
@@ -48,6 +51,11 @@ export function createApp(options = {}) {
   const auth = sessions(password, publicUrl?.protocol === 'https:');
   const compatibility = compatibilityService(compatibilityUrl, { token: compatibilityToken });
   const advanced = advancedService({ store, compatibility, mihomoBinary, ...advancedOptions });
+  const nodeStatus = nodeStatusService({
+    store,
+    probe: exitProbe,
+    locate: advanced.lookupExitLocation,
+  });
   store.observe(advanced.notify);
   const profiles = profileService({ store, compatibility, advanced, validateClash });
   const subscriptions = subscriptionService({
@@ -83,6 +91,7 @@ export function createApp(options = {}) {
     sharing,
     archived,
     advanced,
+    nodeStatus,
     compatibility,
     upstream,
     jobs,
@@ -151,6 +160,7 @@ export function createApp(options = {}) {
   });
   server.on('close', () => {
     jobs.stop();
+    nodeStatus.stop();
     store.close();
   });
   return server;

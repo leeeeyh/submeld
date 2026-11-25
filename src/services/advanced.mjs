@@ -38,38 +38,83 @@ function serviceUrl(value, name, { https = false } = {}) {
   return url;
 }
 
-function database(file, label) {
+function database(file, label, maxSize = MMDB_LIMIT) {
   let cache;
   return async function load() {
     if (!file) return null;
     try {
       const { size, mtimeMs, ino } = await stat(file);
-      if (!size || size > MMDB_LIMIT) throw new Error('Unexpected database size');
+      if (!size || size > maxSize) throw new Error('Unexpected database size');
       const key = `${size}/${mtimeMs}/${ino}`;
       if (cache?.key !== key) {
-        const data = await readFile(file);
-        cache = { key, reader: new Reader(data) };
+        const entry = { key, reader: readFile(file).then((data) => new Reader(data)) };
+        cache = entry;
+        void entry.reader.catch(() => {
+          if (cache === entry) cache = undefined;
+        });
       }
-      return cache.reader;
+      return await cache.reader;
     } catch {
       throw new AppError(`无法读取 ${label} MMDB 数据库`, 503);
     }
   };
 }
 
-function addressMetadata(ip, countryDb, asnDb) {
-  const country = countryDb?.get(ip)?.country;
+function recordName(record) {
+  return record?.names?.['zh-CN'] || record?.names?.en || null;
+}
+
+function countryName(country) {
   const code = country?.iso_code;
-  const name = /^[A-Z]{2}$/.test(code ?? '')
+  return /^[A-Z]{2}$/.test(code ?? '')
     ? (country.names?.['zh-CN'] ?? regionNames.of(code) ?? country.names?.en)
     : null;
+}
+
+function addressMetadata(ip, countryDb, asnDb) {
+  const country = countryDb?.get(ip)?.country;
+  const name = countryName(country);
   const asn = asnDb?.get(ip);
   return {
     ip,
-    country: name ? { code, name } : null,
+    country: name ? { code: country.iso_code, name } : null,
     asn: asn
       ? { number: asn.autonomous_system_number, organization: asn.autonomous_system_organization }
       : null,
+  };
+}
+
+function optionalRecord(reader, ip) {
+  if (!reader || (reader.metadata.ipVersion === 4 && isIP(ip) === 6)) return null;
+  try {
+    return reader.get(ip);
+  } catch {
+    return null;
+  }
+}
+
+export function describeExitLocation(city, country, asn, locationProvider) {
+  const subdivisions = Array.isArray(city?.subdivisions) ? city.subdivisions : [city?.subdivisions];
+  const region = [...new Set(subdivisions.map(recordName).filter(Boolean))].join(' / ');
+  const finite = (value, min, max) =>
+    Number.isFinite(value) && value >= min && value <= max ? value : null;
+  return {
+    country: countryName(city?.country) ?? countryName(country),
+    region: region || null,
+    city: recordName(city?.city),
+    postalCode: city?.postal?.code ?? null,
+    latitude: finite(city?.location?.latitude, -90, 90),
+    longitude: finite(city?.location?.longitude, -180, 180),
+    accuracyRadius: finite(city?.location?.accuracy_radius, 1, 20_000),
+    asn: asn?.autonomous_system_number ?? null,
+    organization: asn?.autonomous_system_organization ?? null,
+    locationProvider: city
+      ? locationProvider === 'db-ip'
+        ? 'db-ip'
+        : 'mmdb'
+      : country
+        ? 'mmdb'
+        : null,
   };
 }
 
@@ -122,6 +167,7 @@ export function advancedService({
   httpMetaToken,
   probeUrl = 'https://www.gstatic.com/generate_204',
   countryDbPath,
+  cityDbPath,
   asnDbPath,
   webhookUrl,
   webhookToken,
@@ -141,6 +187,7 @@ export function advancedService({
   const webhook = serviceUrl(webhookUrl, 'Webhook', { https: true });
   const countryFor = database(countryDbPath, 'Country');
   const asnFor = database(asnDbPath, 'ASN');
+  const cityFor = database(cityDbPath, 'City', 256 * 1024 * 1024);
   const notifications = new Map();
   const ipPure = ippureService({ store, probe: ipPureProbe });
   let runningProbe = false;
@@ -153,6 +200,7 @@ export function advancedService({
       httpMeta: Boolean(meta),
       ipPure: ipPure.enabled,
       countryDb: Boolean(countryDbPath),
+      cityDb: Boolean(cityDbPath),
       asnDb: Boolean(asnDbPath),
       webhook: Boolean(webhook),
       maxProbeNodes: PROBE_LIMIT,
@@ -304,6 +352,19 @@ export function advancedService({
     return addressMetadata(address, country, asn);
   }
 
+  async function lookupExitLocation(ip) {
+    const [cityDb, countryDb, asnDb] = await Promise.all(
+      [cityFor, countryFor, asnFor].map((load) => load().catch(() => null)),
+    );
+    const type = cityDb?.metadata?.databaseType ?? '';
+    return describeExitLocation(
+      optionalRecord(cityDb, ip),
+      optionalRecord(countryDb, ip)?.country,
+      optionalRecord(asnDb, ip),
+      /db.?ip/i.test(type) ? 'db-ip' : 'mmdb',
+    );
+  }
+
   async function lookupNodeAddresses({ sourceId, resolver = 'system' } = {}) {
     const mode = choice(resolver, ['system', 'google'], 'DNS 查询方式');
     const source = store.get('source', requiredText(sourceId, '订阅来源', 100));
@@ -393,6 +454,7 @@ export function advancedService({
     previewModule,
     testNodes,
     lookupIp,
+    lookupExitLocation,
     lookupNodeAddresses,
     listIppureNodes: ipPure.list,
     checkIppureExit: ipPure.check,

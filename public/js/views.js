@@ -1,5 +1,6 @@
 export const NAV = [
   ['overview', 'squares-four', '订阅总览'],
+  ['node-status', 'pulse', '节点状态'],
   ['profiles', 'export', '导出配置'],
   ['home', 'house-line', '家宽连接'],
   ['shares', 'link-simple', '设备分享'],

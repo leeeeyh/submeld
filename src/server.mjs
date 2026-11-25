@@ -27,6 +27,7 @@ const server = createApp({
     httpMetaToken: env.SUBMELD_HTTP_META_TOKEN,
     probeUrl: env.SUBMELD_PROBE_URL,
     countryDbPath: env.SUBMELD_MMDB_COUNTRY_PATH,
+    cityDbPath: env.SUBMELD_MMDB_CITY_PATH,
     asnDbPath: env.SUBMELD_MMDB_ASN_PATH,
     webhookUrl: env.SUBMELD_WEBHOOK_URL,
     webhookToken: env.SUBMELD_WEBHOOK_TOKEN,

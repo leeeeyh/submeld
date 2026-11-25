@@ -975,6 +975,113 @@ details summary {
   margin-top: 3px;
 }
 
+.node-status-controls {
+  display: grid;
+  gap: 11px;
+  padding: 16px 19px;
+  border-bottom: 1px solid var(--line);
+}
+.node-status-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.4fr);
+  gap: 10px;
+}
+.node-status-filters label,
+.node-status-filters input,
+.node-status-filters select {
+  min-width: 0;
+}
+.node-status-loading,
+.node-status-job,
+.node-status-results-summary,
+.node-status-pagination {
+  padding: 12px 19px;
+}
+.node-status-loading,
+.node-status-results-summary,
+.node-status-pagination {
+  color: var(--muted);
+}
+.node-status-job {
+  display: grid;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  background: var(--soft);
+}
+.node-status-job-summary,
+.node-status-results-summary,
+.node-status-pagination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 14px;
+}
+.node-status-job-summary span,
+.node-status-job-summary time {
+  color: var(--muted);
+}
+.node-status-job progress {
+  width: 100%;
+  height: 7px;
+  accent-color: var(--accent);
+}
+.node-status-results-summary {
+  font-size: 12px;
+}
+.node-status-credit {
+  margin-left: auto;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.node-status-table-wrap {
+  max-height: min(62vh, 46rem);
+  border-block: 1px solid var(--line);
+}
+.node-status-table {
+  width: 100%;
+  min-width: 950px;
+  border-spacing: 0;
+  table-layout: fixed;
+  overflow-wrap: anywhere;
+  text-align: left;
+  font-size: 13px;
+}
+.node-status-table th,
+.node-status-table td {
+  padding: 8px 9px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+.node-status-table th {
+  position: sticky;
+  top: 0;
+  background: var(--soft);
+  color: var(--muted);
+  font-weight: 620;
+}
+.node-status-table th:nth-child(2),
+.node-status-table th:nth-child(3),
+.node-status-table th:nth-child(7) {
+  width: 15%;
+}
+.node-status-table th:nth-child(5) {
+  width: 7%;
+}
+.node-status-table .node-status-checkbox {
+  width: 36px;
+  padding-left: 14px;
+}
+.node-status-table td small {
+  display: block;
+  margin-top: 3px;
+}
+.node-status-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.node-status-pagination {
+  justify-content: flex-end;
+}
+
 dialog {
   width: min(620px, calc(100% - 24px));
   max-height: calc(100dvh - 30px);
@@ -1178,6 +1285,9 @@ input[type='checkbox'] {
   }
 }
 @media (max-width: 985px) {
+  .node-status-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .dashboard {
     grid-template-columns: 1fr;
   }
@@ -1524,6 +1634,58 @@ input[type='checkbox'] {
     color: var(--muted);
     font-size: 12px;
     margin-bottom: 2px;
+  }
+  .node-status-controls,
+  .node-status-loading,
+  .node-status-job,
+  .node-status-results-summary,
+  .node-status-pagination {
+    padding-inline: 12px;
+  }
+  .node-status-credit {
+    margin-left: 0;
+  }
+  .node-status-table,
+  .node-status-table tbody {
+    display: block;
+    min-width: 0;
+  }
+  .node-status-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .node-status-table tbody tr {
+    display: grid;
+    grid-template-columns: 18px repeat(2, minmax(0, 1fr));
+    gap: 7px 10px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .node-status-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .node-status-table td,
+  .node-status-table .node-status-checkbox {
+    width: auto;
+    padding: 0;
+    border: 0;
+  }
+  .node-status-table td:is(:nth-child(2), :nth-child(3), :nth-child(6), :nth-child(7)) {
+    grid-column: 2 / -1;
+  }
+  .node-status-table td:is(:nth-child(4), :nth-child(8)) {
+    grid-column: 2;
+  }
+  .node-status-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 2px;
+    color: var(--muted);
+    font-size: 12px;
   }
   .exception-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));

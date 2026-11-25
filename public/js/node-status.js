@@ -1,0 +1,357 @@
+import { request } from './api.js';
+import { emptyState, escape, heading, icon, status, timestamp } from './views.js';
+
+const PAGE_SIZE = 100;
+const ROW_STATES = {
+  unchecked: ['未检测', 'neutral'],
+  queued: ['等待检测', 'neutral'],
+  running: ['检测中', 'working'],
+  success: ['已测通', 'positive'],
+  failed: ['失败', 'warning'],
+  unsupported: ['暂不支持', 'neutral'],
+  cancelled: ['已取消', 'neutral'],
+};
+const JOB_STATES = { running: '检测进行中', completed: '检测完成', cancelled: '检测已取消' };
+
+export function nodeStatusPage() {
+  return `${heading('节点状态', '查看已缓存的节点、入口地址和最近检测到的实际出口。')}
+    <section class="panel" id="node-status-page">
+      <div class="node-status-controls">
+        <div class="node-status-filters">
+          <label>订阅<select name="source" aria-label="订阅"><option value="all">全部订阅</option></select></label>
+          <label>协议<select name="protocol" aria-label="协议"><option value="all">全部协议</option></select></label>
+          <label>检测状态<select name="status" aria-label="检测状态"><option value="all">全部状态</option>
+            ${Object.entries(ROW_STATES)
+              .map(([key, [name]]) => `<option value="${key}">${name}</option>`)
+              .join('')}
+          </select></label>
+          <label>搜索<input type="search" name="search" placeholder="节点名、入口、出口 IP 或地区"></label>
+        </div>
+        <div class="actions">
+          <button type="button" class="button primary" data-node-action="start" disabled>${icon('pulse')}<span>检测全部</span></button>
+          <button type="button" class="button" data-node-action="cancel" hidden>${icon('stop')} 停止检测</button>
+        </div>
+        <small data-node-hint>检测时，ipify 会看到探测请求的出口地址。归属地和坐标为估算值。</small>
+        <p class="form-error" data-node-error role="alert" hidden></p>
+      </div>
+      <div data-node-job></div>
+      <div data-node-results><div class="node-status-loading" role="status">正在读取已缓存的节点…</div></div>
+    </section>`;
+}
+
+function endpoint({ host, port }) {
+  if (!host) return '—';
+  if (port == null) return host;
+  const label = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
+  return `${label}:${port}`;
+}
+
+function locationDetails(row) {
+  const place = [...new Set([row.country, row.region, row.city].filter(Boolean))].join(' · ');
+  const fine = [];
+  if (row.postalCode) fine.push(`邮编 ${row.postalCode}`);
+  if (Number.isFinite(row.latitude) && Number.isFinite(row.longitude)) {
+    const point = [row.latitude, row.longitude].map((value) => value.toFixed(2)).join(', ');
+    fine.push(`约 ${point}`);
+  }
+  if (Number.isFinite(row.accuracyRadius)) fine.push(`半径 ${row.accuracyRadius} km`);
+  return `${escape(place || '—')}${fine.length ? `<small>${escape(fine.join(' · '))}</small>` : ''}`;
+}
+
+function networkDetails({ asn, organization }) {
+  const number = asn == null || asn === '' ? '' : `AS${String(asn).replace(/^AS/i, '')}`;
+  return `${escape(number || organization || '—')}${number && organization ? `<small>${escape(organization)}</small>` : ''}`;
+}
+
+function describeJob(job) {
+  if (!job) return '';
+  const { completed, total } = job;
+  return `<section class="node-status-job" aria-label="检测任务">
+    <div class="node-status-job-summary"><strong>${escape(JOB_STATES[job.status] || '检测任务')}</strong>
+      <span>${escape(completed)} / ${escape(total)} · 成功 ${escape(job.ok)} · 失败 ${escape(job.failed)}</span>
+      ${job.finishedAt ? `<time datetime="${escape(job.finishedAt)}">${escape(timestamp(job.finishedAt))}</time>` : ''}
+    </div>
+    <progress max="${escape(total || 1)}" value="${escape(completed)}" aria-label="检测进度"></progress>
+  </section>`;
+}
+
+function rowMarkup(row, selected) {
+  const state = ROW_STATES[row.status] || ROW_STATES.unchecked;
+  return `<tr role="row">
+    <td role="cell" class="node-status-checkbox"><input type="checkbox" value="${escape(row.id)}" data-node-row aria-label="选择 ${escape(row.name)}"${selected.has(row.id) ? ' checked' : ''}${row.supported ? '' : ' disabled'}></td>
+    <td role="cell" class="node-status-identity"><strong>${escape(row.name)}</strong><small>${escape([row.sourceName, row.type].filter(Boolean).join(' · '))}</small></td>
+    <td role="cell" data-label="入口"><code>${escape(endpoint(row))}</code></td>
+    <td role="cell" data-label="状态">${status(...state)}${row.error ? `<small>${escape(row.error)}</small>` : ''}</td>
+    <td role="cell" data-label="延迟">${Number.isFinite(row.latencyMs) ? `${escape(row.latencyMs)} ms` : '—'}</td>
+    <td role="cell" data-label="出口 IP"><code>${escape(row.exitIp || '—')}</code></td>
+    <td role="cell" data-label="归属地（估算）">${locationDetails(row)}</td>
+    <td role="cell" data-label="ASN">${networkDetails(row)}</td>
+    <td role="cell" data-label="最近检测">${row.checkedAt ? `<time datetime="${escape(row.checkedAt)}">${escape(timestamp(row.checkedAt))}</time>` : '—'}</td>
+  </tr>`;
+}
+
+function tableMarkup(rows, { selected, page, pageCount, total, filteredCount, hasDbIp }) {
+  return `<div class="node-status-results-summary">
+    <label><input type="checkbox" data-node-select-all>全选本页</label>
+    <span>显示 ${escape(filteredCount)} / ${escape(total)} 个节点</span>
+    ${selected.size ? `<span>已选择 ${selected.size} 个节点</span>` : ''}
+    ${hasDbIp ? '<a class="node-status-credit" href="https://db-ip.com" target="_blank" rel="noopener noreferrer">IP 地理信息（DB-IP）</a>' : ''}
+  </div>
+  <div class="table-wrap node-status-table-wrap" tabindex="0" role="region" aria-label="节点检测结果">
+    <table class="node-status-table" role="table" aria-label="节点状态">
+      <thead><tr role="row">
+        <th scope="col" class="node-status-checkbox"><span class="sr-only">选择节点</span></th>
+        <th scope="col">节点 / 协议</th><th scope="col">入口</th><th scope="col">状态</th><th scope="col">延迟</th>
+        <th scope="col">出口 IP</th><th scope="col">归属地（估算）</th><th scope="col">ASN</th><th scope="col">最近检测</th>
+      </tr></thead>
+      <tbody>${rows.map((row) => rowMarkup(row, selected)).join('')}</tbody>
+    </table>
+  </div>
+  ${
+    pageCount > 1
+      ? `<div class="node-status-pagination"><button type="button" class="button compact" data-node-action="previous"${page ? '' : ' disabled'}>上一页</button>
+    <span>第 ${page + 1} / ${pageCount} 页</span>
+    <button type="button" class="button compact" data-node-action="next"${page + 1 < pageCount ? '' : ' disabled'}>下一页</button></div>`
+      : ''
+  }`;
+}
+
+function updateOptions(select, choices) {
+  if (
+    choices.length === select.options.length &&
+    choices.every(
+      ([label, key], i) => select.options[i].text === label && select.options[i].value === key,
+    )
+  )
+    return;
+  const value = select.value;
+  select.replaceChildren(...choices.map(([label, key]) => new Option(label, key)));
+  if (choices.some(([, key]) => key === value)) select.value = value;
+}
+
+function matchesSearch(row, words) {
+  if (!words.length) return true;
+  const text = [
+    row.name,
+    row.type,
+    row.sourceName,
+    endpoint(row),
+    row.exitIp,
+    row.country,
+    row.region,
+    row.city,
+    row.postalCode,
+    row.asn,
+    row.organization,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLocaleLowerCase();
+  return words.every((word) => text.includes(word));
+}
+
+export function mountNodeStatus(container) {
+  const source = container.querySelector('[name="source"]');
+  const protocol = container.querySelector('[name="protocol"]');
+  const stateFilter = container.querySelector('[name="status"]');
+  const search = container.querySelector('[name="search"]');
+  const start = container.querySelector('[data-node-action="start"]');
+  const cancel = container.querySelector('[data-node-action="cancel"]');
+  const hint = container.querySelector('[data-node-hint]');
+  const error = container.querySelector('[data-node-error]');
+  const jobView = container.querySelector('[data-node-job]');
+  const results = container.querySelector('[data-node-results]');
+  const selected = new Set();
+  let data;
+  let page = 0;
+  let visible = [];
+  let timer;
+  let requestVersion = 0;
+  let pending = false;
+  let readError = '';
+  let actionError = '';
+  const active = () => container.isConnected && location.hash === '#node-status';
+
+  function renderError() {
+    const message = actionError || readError;
+    error.hidden = !message;
+    error.textContent = message || '';
+  }
+
+  function renderRows() {
+    if (!data) return;
+    const words = search.value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const filtered = data.rows.filter(
+      (row) =>
+        (protocol.value === 'all' || row.type === protocol.value) &&
+        (stateFilter.value === 'all' || row.status === stateFilter.value) &&
+        matchesSearch(row, words),
+    );
+    const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+    page = Math.min(page, pageCount - 1);
+    visible = filtered.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+    const tableScroll = results.querySelector('.node-status-table-wrap');
+    const scroll = tableScroll && { top: tableScroll.scrollTop, left: tableScroll.scrollLeft };
+    const focused = document.activeElement;
+    const rowId =
+      results.contains(focused) && focused.matches('[data-node-row]') ? focused.value : null;
+    const allFocused = results.contains(focused) && focused.matches('[data-node-select-all]');
+    results.innerHTML = filtered.length
+      ? tableMarkup(visible, {
+          selected,
+          page,
+          pageCount,
+          total: data.rows.length,
+          filteredCount: filtered.length,
+          hasDbIp: visible.some(({ locationProvider }) => locationProvider === 'db-ip'),
+        })
+      : emptyState(
+          'pulse',
+          data.rows.length ? '暂无符合条件的节点' : '暂无已缓存的节点',
+          data.rows.length ? '调整搜索词或筛选条件。' : '刷新订阅后，节点会出现在这里。',
+        );
+    const currentScroll = results.querySelector('.node-status-table-wrap');
+    if (scroll && currentScroll) currentScroll.scrollTo(scroll);
+    const eligible = visible.filter(({ supported }) => supported);
+    const all = results.querySelector('[data-node-select-all]');
+    if (all) {
+      all.disabled = !eligible.length;
+      all.checked = Boolean(eligible.length) && eligible.every(({ id }) => selected.has(id));
+      all.indeterminate = !all.checked && eligible.some(({ id }) => selected.has(id));
+    }
+    if (allFocused) all?.focus({ preventScroll: true });
+    else if (rowId != null)
+      results
+        .querySelector(`[data-node-row][value="${CSS.escape(rowId)}"]`)
+        ?.focus({ preventScroll: true });
+  }
+
+  function renderJob() {
+    const job = data?.job;
+    const running = job?.status === 'running';
+    const count = selected.size || data?.rows.filter(({ supported }) => supported).length || 0;
+    start.disabled = !data?.available || !count || running || pending;
+    const scope = selected.size ? '检测选中' : source.value === 'all' ? '检测全部' : '检测此订阅';
+    start.querySelector('span').textContent = count ? `${scope} (${count})` : scope;
+    cancel.hidden = !running;
+    cancel.disabled = pending;
+    hint.textContent =
+      !data || data.available
+        ? '检测时，ipify 会看到探测请求的出口地址。归属地和坐标只提供大致位置。'
+        : '配置本地 Mihomo 引擎后可检测出口，已缓存的节点仍可查看。';
+    jobView.innerHTML = describeJob(job);
+  }
+
+  async function refresh() {
+    window.clearTimeout(timer);
+    if (!active()) return;
+    const version = ++requestVersion;
+    const scope = source.value;
+    try {
+      const value = await request(
+        `/api/advanced/node-status?sourceId=${encodeURIComponent(scope)}`,
+      );
+      if (!active() || version !== requestVersion) return;
+      readError = '';
+      renderError();
+      data = value;
+      const identifiers = new Set(
+        data.rows.filter(({ supported }) => supported).map(({ id }) => id),
+      );
+      for (const id of selected) if (!identifiers.has(id)) selected.delete(id);
+      updateOptions(source, [
+        ['全部订阅', 'all'],
+        ...data.sources.map(({ id, name, count }) => [`${name} · ${count} 个节点`, id]),
+      ]);
+      const protocols = [...new Set(data.rows.map(({ type }) => type).filter(Boolean))].sort();
+      updateOptions(protocol, [['全部协议', 'all'], ...protocols.map((type) => [type, type])]);
+      renderRows();
+      renderJob();
+    } catch (failure) {
+      if (!active() || version !== requestVersion) return;
+      readError = failure.message;
+      renderError();
+      if (!data) results.innerHTML = emptyState('warning', '读取节点状态失败', '页面会自动重试。');
+    } finally {
+      if (active() && version === requestVersion)
+        timer = window.setTimeout(refresh, data?.job?.status === 'running' ? 1100 : 15_000);
+    }
+  }
+
+  async function run(command) {
+    if (pending) return;
+    pending = true;
+    actionError = '';
+    renderError();
+    renderJob();
+    try {
+      const cancelJob = command === 'cancel';
+      const body = cancelJob
+        ? { id: data.job.id }
+        : { sourceId: source.value, ...(selected.size && { nodeIds: [...selected] }) };
+      await request(`/api/advanced/node-status${cancelJob ? '/cancel' : ''}`, {
+        method: 'POST',
+        body,
+      });
+      await refresh();
+    } catch (failure) {
+      if (active()) {
+        actionError = failure.message;
+        renderError();
+      }
+    } finally {
+      pending = false;
+      if (active()) renderJob();
+    }
+  }
+
+  container.addEventListener('input', (event) => {
+    if (event.target !== search) return;
+    page = 0;
+    renderRows();
+  });
+
+  container.addEventListener('change', ({ target }) => {
+    if (target === source) {
+      page = 0;
+      selected.clear();
+      data = null;
+      results.innerHTML =
+        '<div class="node-status-loading" role="status">正在读取已缓存的节点…</div>';
+      readError = '';
+      actionError = '';
+      renderError();
+      renderJob();
+      void refresh();
+      return;
+    }
+    if (target === protocol || target === stateFilter) page = 0;
+    else if (target.matches('[data-node-select-all]')) {
+      for (const { id, supported } of visible) {
+        if (supported && target.checked) selected.add(id);
+        else selected.delete(id);
+      }
+    } else if (target.matches('[data-node-row]')) {
+      if (target.checked) selected.add(target.value);
+      else selected.delete(target.value);
+    } else return;
+    renderRows();
+    renderJob();
+  });
+
+  container.addEventListener('click', (event) => {
+    const control = event.target.closest('[data-node-action]');
+    if (!control || control.disabled) return;
+    const { nodeAction } = control.dataset;
+    if (nodeAction === 'start' || nodeAction === 'cancel') {
+      void run(nodeAction);
+      return;
+    }
+    page += nodeAction === 'previous' ? -1 : 1;
+    renderRows();
+    results.querySelector('.node-status-table-wrap')?.scrollTo(0, 0);
+  });
+
+  void refresh();
+  return () => window.clearTimeout(timer);
+}

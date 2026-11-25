@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { advancedService } from '../src/services/advanced.mjs';
+import { advancedService, describeExitLocation } from '../src/services/advanced.mjs';
 import { openStore } from '../src/storage/store.mjs';
 
 const node = {
@@ -99,6 +99,48 @@ test('IP lookup validates addresses and distinguishes unconfigured databases', a
   const advanced = advancedService({ store: workspace(t) });
   await assert.rejects(advanced.lookupIp({ ip: 'localhost' }), /IPv4 或 IPv6/);
   await assert.rejects(advanced.lookupIp({ ip: '2001:db8::12' }), { status: 503 });
+});
+
+test('exit metadata uses city precision and retains country and ASN from separate databases', () => {
+  const country = { iso_code: 'SG' };
+  const network = {
+    autonomous_system_number: 64500,
+    autonomous_system_organization: 'Fixture Network',
+  };
+  const city = {
+    country: { iso_code: 'GB' },
+    subdivisions: [{ names: { en: 'England' } }, { names: { en: 'England' } }],
+    city: { names: { 'zh-CN': '伦敦', en: 'London' } },
+    postal: { code: 'TEST' },
+    location: { latitude: 0, longitude: 0, accuracy_radius: 30 },
+  };
+  assert.deepEqual(describeExitLocation(city, country, network, 'db-ip'), {
+    country: '英国',
+    region: 'England',
+    city: '伦敦',
+    postalCode: 'TEST',
+    latitude: 0,
+    longitude: 0,
+    accuracyRadius: 30,
+    asn: 64500,
+    organization: 'Fixture Network',
+    locationProvider: 'db-ip',
+  });
+  const fallback = describeExitLocation(undefined, country, network, 'db-ip');
+  assert.equal(fallback.country, '新加坡');
+  assert.equal(fallback.city, null);
+  assert.equal(fallback.latitude, null);
+  assert.equal(fallback.locationProvider, 'mmdb');
+});
+
+test('an unreadable optional city database leaves the exit IP check usable', async (t) => {
+  const advanced = advancedService({
+    store: workspace(t),
+    cityDbPath: '/unavailable/submeld-test.mmdb',
+  });
+  const location = await advanced.lookupExitLocation('2001:db8::12');
+  assert.equal(location.city, null);
+  assert.equal(location.locationProvider, null);
 });
 
 test('webhooks emit failures and recovery without including the upstream error text', async (t) => {

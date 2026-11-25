@@ -1,6 +1,7 @@
 import { request } from './api.js';
 import * as views from './views.js';
 import * as features from './features.js';
+import { mountNodeStatus, nodeStatusPage } from './node-status.js';
 import {
   changeEditor,
   drawEditor,
@@ -24,6 +25,7 @@ const endpoints = {
 };
 const pages = {
   overview: (state, preview) => views.overview(state, preview),
+  'node-status': nodeStatusPage,
   profiles: (state, preview) =>
     views.profiles(state, selectedProfile, preview, features.publicationHistory),
   home: views.home,
@@ -43,6 +45,7 @@ let timer;
 let toastTimer;
 let loadVersion = 0;
 let selectedBackup = '';
+let stopNodeStatus;
 
 function view() {
   const key = location.hash.slice(1);
@@ -67,7 +70,10 @@ function render() {
     previewMessage && ['overview', 'profiles'].includes(page)
       ? `<div class="notice">预览失败：${views.escape(previewMessage)}</div>`
       : '';
+  stopNodeStatus?.();
   app.innerHTML = views.shell(page, state, alert + pages[page](state, preview), passwordRequired);
+  const nodeStatus = app.querySelector('#node-status-page');
+  stopNodeStatus = nodeStatus ? mountNodeStatus(nodeStatus) : undefined;
   const exitForm = app.querySelector('#ippure-exit-form');
   if (exitForm && !exitForm.elements.sourceId.disabled) void loadIpPureNodes(exitForm);
   const navigation = app.querySelector('.sidebar nav');
@@ -115,7 +121,7 @@ async function load({ live = false } = {}) {
   if (
     !live ||
     (changed &&
-      !['tools', 'advanced'].includes(page) &&
+      !['tools', 'advanced', 'node-status'].includes(page) &&
       !editor.open &&
       !document.activeElement?.closest('form'))
   )
@@ -695,6 +701,10 @@ editor.addEventListener('close', () => {
 
 window.addEventListener('hashchange', () => {
   if (!state) return;
+  if (view() !== 'node-status') {
+    stopNodeStatus?.();
+    stopNodeStatus = undefined;
+  }
   load()
     .then(() => document.querySelector('#main')?.focus({ preventScroll: true }))
     .catch((error) => notify(error.message, 'error'));

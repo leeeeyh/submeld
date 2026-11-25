@@ -6,7 +6,7 @@ const BACKUP_LIMIT = 92_000_000;
 export async function workspaceTool(request, response, parts, services) {
   const [, area, id, action] = parts;
   const { method } = request;
-  const { archive, archived, advanced, profiles, subscriptions, jobs } = services;
+  const { archive, archived, advanced, nodeStatus, profiles, subscriptions, jobs } = services;
 
   if (area === 'refresh' && id === 'home' && method === 'POST') {
     return json(response, { queued: Boolean(jobs.refreshHome()) }, 202);
@@ -82,7 +82,15 @@ export async function workspaceTool(request, response, parts, services) {
   if (area === 'advanced' && id === 'ippure-nodes' && action && method === 'GET') {
     return json(response, advanced.listIppureNodes(action));
   }
+  if (area === 'advanced' && id === 'node-status' && !action && method === 'GET') {
+    const { searchParams } = new URL(request.url, 'http://submeld.local');
+    return json(response, nodeStatus.view(searchParams.get('sourceId') || 'all'));
+  }
   if (area === 'advanced' && method === 'POST') {
+    if (id === 'node-status' && !action)
+      return json(response, nodeStatus.start(await jsonBody(request)), 202);
+    if (id === 'node-status' && action === 'cancel')
+      return json(response, nodeStatus.cancel(await jsonBody(request)));
     if (id === 'webhook') return json(response, await advanced.testWebhook());
     if (id === 'node-test')
       return json(response, await advanced.testNodes(await jsonBody(request)));
