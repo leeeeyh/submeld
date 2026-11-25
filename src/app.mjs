@@ -21,6 +21,7 @@ import { createExitProbe } from './services/exit-probe.mjs';
 import { createMediaProbe } from './services/media-probe.mjs';
 import { nodeAttributesService } from './services/node-attributes.mjs';
 import { nodeStatusService } from './services/node-status.mjs';
+import { probeRouting } from './services/probe-routing.mjs';
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', '::1', 'localhost', '[::1]']);
 const TOKEN = /^[a-zA-Z0-9_-]{43}$/;
@@ -54,15 +55,22 @@ export function createApp(options = {}) {
   const adminUrl = adminBase ? new URL(adminBase) : publicUrl;
   const adminOrigin = adminUrl?.origin ?? '';
   const store = openStore(dataPath);
+  const probes = probeRouting({ store, homeProxy, homeOnline: upstream.homeOnline });
   const auth = sessions(password, adminUrl?.protocol === 'https:');
   const compatibility = compatibilityService(compatibilityUrl, { token: compatibilityToken });
-  const advanced = advancedService({ store, compatibility, mihomoBinary, ...advancedOptions });
+  const advanced = advancedService({
+    store,
+    compatibility,
+    mihomoBinary,
+    ...advancedOptions,
+    routeProbe: probes.wrap,
+  });
   const nodeAttributes = nodeAttributesService({ store });
   const nodeStatus = nodeStatusService({
     store,
     attributes: nodeAttributes,
-    probe: exitProbe,
-    mediaProbe,
+    probe: probes.wrap(exitProbe),
+    mediaProbe: probes.wrap(mediaProbe),
     locate: advanced.lookupExitLocation,
     checkQuality: advanced.checkIppureNode,
     checkQualityBatch: advanced.checkIppureBatchNode,

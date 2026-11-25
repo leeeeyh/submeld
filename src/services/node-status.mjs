@@ -161,7 +161,7 @@ export function nodeStatusService({
       sources.push({ id: sourceId, name: sourceName, count: entries.length });
       for (const node of entries) {
         const identity = createHmac('sha256', secret)
-          .update(JSON.stringify([sourceId, canonicalValue(node)]))
+          .update(JSON.stringify([sourceId, config.probeRoute ?? 'cloud', canonicalValue(node)]))
           .digest('base64url');
         const count = (duplicates.get(identity) ?? 0) + 1;
         duplicates.set(identity, count);
@@ -169,7 +169,10 @@ export function nodeStatusService({
         const host = hostOf(node.server);
         const type = nodeType(node.type);
         const port = Number.isInteger(node.port) ? numeric(node.port, 1, 65_535) : null;
-        const supported = Boolean(host && type && port && isProbeSupported(node));
+        const probeRoute = config.probeRoute ?? 'cloud';
+        const supported = Boolean(
+          host && type && port && isProbeSupported(node, { route: probeRoute }),
+        );
         rows.set(id, {
           info: {
             id,
@@ -180,6 +183,7 @@ export function nodeStatusService({
             host,
             port,
             supported,
+            probeRoute,
           },
           node,
         });
@@ -254,7 +258,11 @@ export function nodeStatusService({
       ...(results.get(info.id)?.row ?? {
         ...EMPTY_RESULT,
         status: info.supported ? 'unchecked' : 'unsupported',
-        error: info.supported ? null : '此节点没有可独立测试的代理入口',
+        error: info.supported
+          ? null
+          : info.probeRoute === 'home'
+            ? 'SSH 家宽检测需要独立 TCP 代理入口'
+            : '此节点没有可独立测试的代理入口',
       }),
       ...(attributes && {
         attributes: attributes.describe(info.sourceId, node),
@@ -320,7 +328,7 @@ export function nodeStatusService({
       throw new AppError('节点更新或质量检测正在运行，请稍后重试', 409);
     manualQuality = true;
     try {
-      const result = await checkQuality(row.node);
+      const result = await checkQuality(row.node, { sourceId: row.info.sourceId });
       if (!index().rows.has(nodeId)) throw new AppError('节点已变化，请刷新节点列表', 409);
       return { id: nodeId, ...result };
     } finally {
@@ -404,7 +412,7 @@ export function nodeStatusService({
     const signal = AbortSignal.any([job.controller.signal, deadline]);
     setResult(id, 'running');
     try {
-      const result = await probe(node, { signal });
+      const result = await probe(node, { signal, sourceId: info.sourceId });
       signal.throwIfAborted();
       const exitIp = validIp(result?.ip);
       if (!exitIp) {
@@ -428,6 +436,14 @@ export function nodeStatusService({
       );
     } catch (error) {
       if (!job.controller.signal.aborted) {
+        if (error?.code === 'PROBE_HOME_OFFLINE') {
+          setResult(id, 'unavailable', { ...EMPTY_RESULT, error: error.message });
+          job.info.unavailable = (job.info.unavailable ?? 0) + 1;
+          if (job.parent) job.parent.unavailable = (job.parent.unavailable ?? 0) + 1;
+          progress(job, false);
+          recordExitOutcome(job, id, false);
+          return;
+        }
         settled(
           job,
           row,
@@ -519,6 +535,8 @@ export function nodeStatusService({
         info.supported ? (results.get(info.id)?.row.status ?? 'unchecked') : 'unsupported',
       ]),
     );
+    if (Object.values(statuses).includes('unavailable'))
+      throw new AppError('家宽通道未连接，本轮连通检测未完成', 503);
     return {
       checkedAt: new Date(now()).toISOString(),
       total: rows.length,
@@ -548,9 +566,14 @@ export function nodeStatusService({
     let report;
     let message = '探测未返回有效结果';
     try {
-      report = await mediaProbe(node, { services, signal });
+      report = await mediaProbe(node, { services, signal, sourceId: info.sourceId });
       signal.throwIfAborted();
     } catch (error) {
+      if (error?.code === 'PROBE_HOME_OFFLINE') {
+        mediaStates.set(info.id, 'unavailable');
+        progress(job, false);
+        return;
+      }
       message = timedOut(error, deadline) ? '流媒体检测超时' : '流媒体连接失败';
       report = null;
     }
@@ -632,7 +655,7 @@ export function nodeStatusService({
     for (const { info, node } of rows) {
       if (signal.aborted) return;
       try {
-        const record = await checkQualityBatch(node, { signal });
+        const record = await checkQualityBatch(node, { signal, sourceId: info.sourceId });
         if (signal.aborted) return;
         const at = now();
         const value = qualityResult(record, at);

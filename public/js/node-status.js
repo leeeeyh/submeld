@@ -21,6 +21,7 @@ const ROW_STATES = {
   running: ['检测中', 'working'],
   success: ['已测通', 'positive'],
   failed: ['失败', 'warning'],
+  unavailable: ['通道不可用', 'warning'],
   unsupported: ['暂不支持', 'neutral'],
   cancelled: ['已取消', 'neutral'],
 };
@@ -156,6 +157,7 @@ function describeJob(data) {
       ${Number.isFinite(current.nodeCount) ? `<span>${escape(current.nodeCount)} 个节点</span>` : ''}
       <span>${escape(completed || 0)} / ${escape(total || 0)} ${integrated ? '项检查' : '个节点'}</span>
       ${current.skipped > 0 ? `<span>跳过 ${escape(current.skipped)} 项</span>` : ''}
+      ${current.unavailable > 0 ? `<span>通道不可用 ${escape(current.unavailable)} 个</span>` : ''}
       ${current.finishedAt ? timeMarkup(current.finishedAt) : ''}
     </div>
     <progress max="${escape(total || 1)}" value="${escape(completed || 0)}" aria-label="总体进度"></progress>
@@ -210,7 +212,7 @@ function rowMarkup(row, selected, quality, offset) {
   const broadcast = result?.isBroadcast;
   const multiplier = row.attributes?.multiplier;
   const values = {
-    source: escape(row.sourceName || '—'),
+    source: `${escape(row.sourceName || '—')}${row.probeRoute === 'home' ? '<small>家宽检测</small>' : ''}`,
     name: `<label class="node-status-name"><input type="checkbox" value="${escape(row.id)}" data-node-row
       aria-label="选择 ${escape(row.name)}"${selected.has(row.id) ? ' checked' : ''}><strong>${escape(row.name)}</strong></label>`,
     connectivity: `${status(...state)}${row.error ? `<small>${escape(row.error)}</small>` : ''}
@@ -230,7 +232,9 @@ function rowMarkup(row, selected, quality, offset) {
       broadcast === true ? '广播 IP' : broadcast === false ? '原生 IP' : result ? '未知' : '—',
     netflix: streamingMarkup(row, 'netflix'),
     disney: streamingMarkup(row, 'disney'),
-    latency: Number.isFinite(row.latencyMs) ? `${escape(row.latencyMs)} ms` : '—',
+    latency: Number.isFinite(row.latencyMs)
+      ? `${escape(row.latencyMs)} ms${row.probeRoute === 'home' ? '<small>含 SSH 家宽隧道</small>' : ''}`
+      : '—',
     stability: stabilityMarkup(row.attributes?.stability),
     asn: networkNumber(row.asn),
     organization: escape(row.organization || '—'),

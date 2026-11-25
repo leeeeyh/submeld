@@ -68,6 +68,7 @@ function stepTrace(trace = [], operations = []) {
 export function sourceDiagnostics(source, operations) {
   return `<section class="diagnosis"><div class="preview-summary"><span><strong>${source.count ?? 0}</strong> 个节点</span>${source.skipped ? `<span>跳过 ${source.skipped}</span>` : ''}
     ${source.hideFailedNodes ? `<span>屏蔽失效已开启 · 导出 ${source.exportCount ?? source.count} 个</span>` : ''}
+    ${source.probeRoute === 'home' ? '<span>节点检测通过家宽</span>' : ''}
     <span>上次成功 ${timestamp(source.lastUpdated)}</span>${source.replacementPending ? '<span class="error-detail">新来源未就绪 · 保留上次结果</span>' : ''}</div>
     ${source.hideFailedNodes && source.connectivity ? `<small>连通检测 ${timestamp(source.connectivity.checkedAt)} · ${source.connectivity.total} 个节点中 ${source.connectivity.failed} 个失败</small>` : ''}
     ${source.error ? `<p class="error-detail">${escape(source.error)}</p>` : ''}

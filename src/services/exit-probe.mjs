@@ -15,13 +15,38 @@ const IPIFY = 'https://api64.ipify.org?format=json';
 const REQUEST_TIMEOUT = 10_000;
 const STARTUP_TIMEOUT = 5_000;
 
-export function isProbeSupported(node) {
+const UDP_TRANSPORTS = new Set(['hysteria', 'hysteria2', 'tuic', 'wireguard']);
+
+export function isProbeSupported(node, { route = 'cloud' } = {}) {
   return (
     typeof node?.server === 'string' &&
     node.server.trim().length > 0 &&
     node.type !== 'direct' &&
-    !node['dialer-proxy']
+    !node['dialer-proxy'] &&
+    (route !== 'home' || (!UDP_TRANSPORTS.has(node.type) && node.network !== 'quic'))
   );
+}
+
+function probeNodes(node, upstreamProxy) {
+  const target = { ...node, name: 'exit-probe' };
+  if (!upstreamProxy) return [target];
+  if (!isProbeSupported(node, { route: 'home' }))
+    throw new AppError('SSH 家宽通道仅支持 TCP，无法检测此节点的 UDP 传输', 422);
+  const endpoint = new URL(upstreamProxy);
+  if (!['socks5:', 'socks5h:'].includes(endpoint.protocol))
+    throw new AppError('家宽检测需要 SOCKS5 通道', 503);
+  return [
+    {
+      name: 'home-egress',
+      type: 'socks5',
+      server: endpoint.hostname.replace(/^\[|\]$/g, ''),
+      port: Number(endpoint.port) || 1080,
+      udp: false,
+      ...(endpoint.username && { username: decodeURIComponent(endpoint.username) }),
+      ...(endpoint.password && { password: decodeURIComponent(endpoint.password) }),
+    },
+    { ...target, 'dialer-proxy': 'home-egress' },
+  ];
 }
 
 async function loopbackPort() {
@@ -90,7 +115,7 @@ async function stopChild(child) {
 
 export function createNodeProbe(binary, query) {
   if (!binary) return null;
-  return async function probe(node, { signal } = {}) {
+  return async function probe(node, { signal, upstreamProxy } = {}) {
     if (signal?.aborted) throw abortError();
     if (!isProbeSupported(node)) throw new AppError('此节点需要独立代理入口才能检测出口', 422);
 
@@ -109,7 +134,7 @@ export function createNodeProbe(binary, query) {
           authentication: [`submeld:${secret}`],
           'log-level': 'info',
           mode: 'rule',
-          proxies: [{ ...node, name: 'exit-probe' }],
+          proxies: probeNodes(node, upstreamProxy),
           rules: ['MATCH,exit-probe'],
         }),
         { mode: 0o600, flag: 'wx', signal },

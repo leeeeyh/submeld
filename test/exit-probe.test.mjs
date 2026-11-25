@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
+import { parse } from 'yaml';
 import { createExitProbe } from '../src/services/exit-probe.mjs';
 import { createMediaProbe } from '../src/services/media-probe.mjs';
 
@@ -78,6 +79,44 @@ test('the exit probe routes a dual-stack query via the isolated SOCKS instance a
   assert.ok(Number.isSafeInteger(result.latencyMs) && result.latencyMs >= 0);
   await assert.rejects(stat(run.directory), { code: 'ENOENT' });
   assert.throws(() => process.kill(run.pid, 0), { code: 'ESRCH' });
+});
+
+test('home probing chains the node through SOCKS without changing its credentials or query route', async (t) => {
+  const { binary, runDetails } = await fixture(t);
+  const probe = createExitProbe(binary, {
+    request: fakeRequest(async ({ options, request, callback }) => {
+      try {
+        const run = await runDetails();
+        const config = parse(await readFile(run.config, 'utf8'));
+        assert.deepEqual(config.proxies, [
+          {
+            name: 'home-egress',
+            type: 'socks5',
+            server: '127.0.0.1',
+            port: 1080,
+            udp: false,
+            username: 'home-user',
+            password: 'fixture-secret',
+          },
+          { ...NODE, name: 'exit-probe', 'dialer-proxy': 'home-egress' },
+        ]);
+        assert.deepEqual(config.rules, ['MATCH,exit-probe']);
+        assert.match(options.agent.proxyUrl, /^socks5h:\/\/submeld:/);
+        respond(callback, '{"ip":"203.0.113.9"}');
+      } catch (error) {
+        request.emit('error', error);
+      }
+    }),
+  });
+  assert.equal(
+    (await probe(NODE, { upstreamProxy: 'socks5h://home-user:fixture-secret@127.0.0.1:1080' })).ip,
+    '203.0.113.9',
+  );
+  assert.equal(NODE['dialer-proxy'], undefined);
+  await assert.rejects(
+    probe({ ...NODE, type: 'hysteria2' }, { upstreamProxy: 'socks5h://127.0.0.1:1080' }),
+    { status: 422 },
+  );
 });
 
 test('canceling a running exit query stops the child and removes its private configuration', async (t) => {

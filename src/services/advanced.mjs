@@ -182,6 +182,7 @@ export function advancedService({
   mihomoBinary,
   ipPureProbe = createIppureProbe(mihomoBinary),
   ipPureBatchAuthorized = false,
+  routeProbe = (probe) => probe,
   request = fetch,
   probe = checkHttps,
 }) {
@@ -200,7 +201,7 @@ export function advancedService({
   const notifications = new Map();
   const ipPure = ippureService({
     store,
-    probe: ipPureProbe,
+    probe: routeProbe(ipPureProbe),
     batchAuthorized: ipPureBatchAuthorized,
   });
   let runningProbe = false;
@@ -303,6 +304,8 @@ export function advancedService({
       throw new AppError(`一次最多测试 ${PROBE_LIMIT} 个节点`);
     }
     const source = store.get('source', requiredText(sourceId, '订阅来源', 100));
+    if (source.config.probeRoute === 'home')
+      throw new AppError('家宽来源请在「节点状态」更新；HTTP-META 不支持复用 SSH 家宽通道', 409);
     const all = source.snapshot?.nodes ?? [];
     const selected = new Set(names);
     const nodes = all

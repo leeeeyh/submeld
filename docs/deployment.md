@@ -116,6 +116,10 @@ SUBMELD_SSH_TARGET=user@your-vps
 
 在来源编辑页选择「家宽」或「云端 → 家宽」后刷新。等待中的来源会在通道恢复后续刷，也可点击「通过家宽刷新」。页面的握手状态和来源实际拉取结果分别显示。
 
+「拉取方式」与「节点检测方式」分别设置。提供商同时限制订阅下载和节点入口时，两项都选择「家宽」。检测复用上面的 SOCKS 入口，链路为 `服务器 → SSH → 家宽 → 被测节点 → 检测目标`。出口 IP、流媒体和 IPPure 属于被测节点的结果，延迟包含隧道耗时。
+
+家宽检测使用 Mihomo 的 [dialer-proxy](https://wiki.metacubex.one/config/proxies/dialer-proxy/) 建立代理链，仅写入临时检测配置，发布订阅不会加入家宽代理。SSH 动态转发支持 TCP；Hysteria、Hysteria 2、TUIC、WireGuard 和 QUIC 传输不通过此通道检测。通道不可用时提示错误，不直接连接受限节点、不增加失败样本，已发布配置继续使用。
+
 成功刷新后，客户端从已发布缓存下载配置。家中电脑可结束 SSH 会话。家中电脑的系统代理和 TUN 会影响上游看到的实际出口。
 
 反向动态转发的语法见 [OpenSSH 手册](https://man.openbsd.org/ssh#R)。

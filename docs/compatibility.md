@@ -43,6 +43,8 @@ SUBMELD_TEST_COMPAT_URL=http://127.0.0.1:8989/ node --test test/compatibility.te
 
 设置 `SUBMELD_MIHOMO_BIN` 后可通过独立 Mihomo 实例检测节点的出口。支持选定节点和全部节点更新，先检测连通性，通过后再查询位置及后续服务。测试完成、取消或超时后会清理本次启动的进程与临时配置。
 
+来源的「节点检测方式」选择家宽后，出口、流媒体和 IPPure 检测会复用 `SUBMELD_HOME_PROXY` 的 SSH SOCKS 通道。只支持 TCP 节点，UDP 传输节点标记为暂不支持；通道断开标记为不可用，不记录节点失败。HTTP-META 工具不复用此通道，家宽来源请使用「节点状态」检测。
+
 入口 IP 查询读取节点主机的 DNS 记录，实际出口通过节点请求取得。默认 DNS 使用系统解析器，也可显式选择 Google 公共 DNS。重复入口主机在一批任务中只查询一次，Fake IP 会单独标注。
 
 本地 MMDB 可补充国家、省州、城市、ASN、时区和估算坐标。地理精度取决于数据源，界面显示可用的精度半径。设置项和数据安装见[部署指南](deployment.md)。

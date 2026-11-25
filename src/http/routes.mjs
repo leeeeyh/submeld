@@ -191,9 +191,14 @@ export function createRoutes({
           original &&
           (original.enabled !== updated.config.enabled ||
             original.name !== updated.config.name ||
-            Boolean(original.hideFailedNodes) !== updated.config.hideFailedNodes)
+            Boolean(original.hideFailedNodes) !== updated.config.hideFailedNodes ||
+            (original.probeRoute ?? 'cloud') !== updated.config.probeRoute)
         ) {
-          if (updated.config.hideFailedNodes && !original.hideFailedNodes)
+          if (
+            updated.config.hideFailedNodes &&
+            (!original.hideFailedNodes ||
+              (original.probeRoute ?? 'cloud') !== updated.config.probeRoute)
+          )
             void subscriptions.refresh(id).catch(() => {});
           else void profiles.publishForSource(id).catch(() => {});
         }

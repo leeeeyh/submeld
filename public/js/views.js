@@ -122,7 +122,7 @@ function sourcesTable(sources) {
       <td data-label="来源"><div class="source-identity"><span class="source-icon">${icon(source.route === 'local' ? 'file-text' : 'link-simple')}</span><div class="truncate">
         <button type="button" class="source-title" data-action="source-details" data-id="${escape(source.id)}">${escape(source.name)}</button><small>${escape(source.hosts.join(' · ') || '粘贴的节点')}${source.tags ? ` · ${escape(source.tags)}` : ''}</small>
         ${traffic(source)}</div></div></td>
-      <td data-label="拉取方式"><span class="route">${escape(routeLabel[source.route])}</span>${source.lastRoute && source.route === 'auto' ? `<small>上次：${escape(routeLabel[source.lastRoute])}</small>` : ''}</td>
+      <td data-label="拉取方式"><span class="route">${escape(routeLabel[source.route])}</span>${source.lastRoute && source.route === 'auto' ? `<small>上次：${escape(routeLabel[source.lastRoute])}</small>` : ''}${source.probeRoute === 'home' ? '<small>节点检测：家宽</small>' : ''}</td>
       <td data-label="节点" class="number mono">${numeral(source.count)}${source.hideFailedNodes ? `<small>导出 ${numeral(source.exportCount)}</small>` : ''}${source.skipped ? `<small>跳过 ${source.skipped}</small>` : ''}</td>
       <td data-label="状态">${sourceStatus(source)}<small>${timestamp(source.lastUpdated)}</small>${source.error ? `<small class="error-detail">${escape(source.error)}</small>` : ''}</td>
       <td><div class="row-actions">${iconButton('刷新订阅', 'arrows-clockwise', 'refresh-source', source.id)}${iconButton('编辑订阅', 'pencil-simple', 'edit-source', source.id)}</div></td>

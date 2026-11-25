@@ -94,22 +94,23 @@ export function ippureService({ store, probe, now = Date.now, batchAuthorized = 
   let blockedUntil = 0;
 
   function source(sourceId) {
-    const { snapshot } = store.get('source', requiredText(sourceId, '订阅来源', 100));
+    const { config, snapshot } = store.get('source', requiredText(sourceId, '订阅来源', 100));
     return {
       nodes: snapshot?.nodes ?? [],
       version: snapshot?.exportKey ?? snapshot?.updatedAt ?? null,
+      route: config.probeRoute,
     };
   }
 
   function list(sourceId) {
-    const { nodes, version } = source(sourceId);
+    const { nodes, version, route } = source(sourceId);
     return {
       version,
       nodes: nodes.map((node, index) => ({
         index,
         name: node.name,
         type: node.type,
-        supported: isProbeSupported(node),
+        supported: isProbeSupported(node, { route }),
       })),
     };
   }
@@ -122,7 +123,9 @@ export function ippureService({ store, probe, now = Date.now, batchAuthorized = 
       throw new AppError('请选择一个可检测的节点');
     }
     const node = current.nodes[nodeIndex];
-    return { name: node.name, type: node.type, ...(await checkNode(node)) };
+    if (current.route === 'home' && !isProbeSupported(node, { route: current.route }))
+      throw new AppError('所选通道不支持此节点的传输协议', 422);
+    return { name: node.name, type: node.type, ...(await checkNode(node, { sourceId })) };
   }
 
   function requireProbe() {
@@ -134,16 +137,16 @@ export function ippureService({ store, probe, now = Date.now, batchAuthorized = 
     if (!isProbeSupported(node)) throw new AppError('此节点需要独立代理入口才能检测出口');
   }
 
-  async function checkNode(node) {
+  async function checkNode(node, options = {}) {
     requireSupported(node);
     if (running) throw new AppError('已有出口检测正在运行', 409);
     if (now() < Math.max(nextAllowed, blockedUntil)) {
       throw new AppError('出口检测请求间隔过短，请稍后再试', 429);
     }
-    return runProbe(node);
+    return runProbe(node, options);
   }
 
-  async function checkBatchNode(node, { signal } = {}) {
+  async function checkBatchNode(node, { signal, ...options } = {}) {
     requireSupported(node);
     try {
       while (!signal?.aborted) {
@@ -154,7 +157,7 @@ export function ippureService({ store, probe, now = Date.now, batchAuthorized = 
         } else if (time < nextAllowed) {
           await timers.setTimeout(nextAllowed - time, undefined, { signal });
         } else {
-          return await runProbe(node, signal);
+          return await runProbe(node, { ...options, signal });
         }
       }
       throw cancelled();
@@ -164,14 +167,16 @@ export function ippureService({ store, probe, now = Date.now, batchAuthorized = 
     }
   }
 
-  async function runProbe(node, signal) {
+  async function runProbe(node, options) {
+    const { signal } = options;
     running = true;
     try {
-      const raw = signal ? await probe(node, { signal }) : await probe(node);
+      const raw = await probe(node, options);
       if (signal?.aborted) throw cancelled();
       const info = normalizeInfo(raw);
       return { ...info, checkedAt: new Date(now()).toISOString() };
     } catch (error) {
+      if (error?.code === 'PROBE_HOME_OFFLINE') throw error;
       if (error?.status === 429) {
         const retryMs = Math.max(
           MIN_QUOTA_COOLDOWN,

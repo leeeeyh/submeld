@@ -44,6 +44,11 @@ function validateSource(body, store, previous) {
     urls,
     content,
     route: choice(body.route || 'cloud', ['cloud', 'home', 'auto'], '拉取方式'),
+    probeRoute: choice(
+      body.probeRoute ?? previous?.probeRoute ?? 'cloud',
+      ['cloud', 'home'],
+      '节点检测方式',
+    ),
     enabled: body.enabled !== false,
     hideFailedNodes,
     userAgent,
@@ -444,6 +449,7 @@ export function subscriptionService({
       id,
       name: config.name,
       route: config.urls.length ? config.route : 'local',
+      probeRoute: config.probeRoute ?? 'cloud',
       enabled: config.enabled,
       hideFailedNodes: config.hideFailedNodes === true,
       exportCount: exportSourceNodes({ config, snapshot }).length,
@@ -497,7 +503,10 @@ export function subscriptionService({
     const config = validateSource(body, store, previous.config);
     if (config.hideFailedNodes && !checkNodes)
       throw new AppError('屏蔽失效节点需要配置 Mihomo 连通检测', 503);
-    if (Boolean(previous.config.hideFailedNodes) !== config.hideFailedNodes) {
+    if (
+      Boolean(previous.config.hideFailedNodes) !== config.hideFailedNodes ||
+      (previous.config.probeRoute ?? 'cloud') !== config.probeRoute
+    ) {
       previous.snapshot = {
         ...previous.snapshot,
         connectivityPending: config.hideFailedNodes,

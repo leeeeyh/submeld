@@ -45,7 +45,7 @@ export async function checkMediaTls(proxyUrl, host, signal) {
 
 export function createMediaProbe(binary, { handshake = checkMediaTls } = {}) {
   if (!binary) return null;
-  return async (node, { services = MEDIA_CHECK_SERVICES, signal } = {}) => {
+  return async (node, { services = MEDIA_CHECK_SERVICES, signal, upstreamProxy } = {}) => {
     if (services.some((service) => !MEDIA_CHECK_SERVICES.includes(service))) {
       throw new AppError('所选流媒体服务不支持自动检测');
     }
@@ -67,6 +67,6 @@ export function createMediaProbe(binary, { handshake = checkMediaTls } = {}) {
         }),
       );
       return Object.fromEntries(observations);
-    })(node, { signal });
+    })(node, { signal, upstreamProxy });
   };
 }
