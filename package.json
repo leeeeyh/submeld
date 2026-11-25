@@ -2,6 +2,12 @@
   "name": "submeld",
   "version": "0.1.0",
   "private": true,
+  "description": "Self-hosted subscription aggregation with residential fetching and policy-based exports.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/leeeeyh/submeld.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=24"

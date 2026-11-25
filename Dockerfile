@@ -6,6 +6,7 @@ RUN npm ci --omit=dev && install -d -o node -g node /app/data
 
 COPY --chown=node:node src/ src/
 COPY --chown=node:node public/ public/
+COPY --chown=node:node LICENSE ./
 
 ENV NODE_ENV=production
 USER node

@@ -1,4 +1,49 @@
+# Dependencies and generated files
 node_modules/
+coverage/
+dist/
+build/
+.cache/
+*.log
+
+# Local environment, including service credentials
 .env
-data/
+.env.*
+!.env.example
+
+# Runtime state, subscriptions, exports, and backups
+/data/
+/backups/
+/exports/
+/profiles/
+/rulesets/
+/logs/
+/tmp/
+/temp/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.mmdb
+*.dat
+*.age
+*.bak
+*.backup
+
+# Private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ecdsa
+id_ed25519
+
+# Machine-specific editor and agent state
 .DS_Store
+.idea/
+.vscode/
+.codex/
+.agents/

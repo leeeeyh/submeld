@@ -1,5 +1,19 @@
-.git
-.env
-data
-node_modules
-test
+# Include only the files consumed by the Dockerfile.
+**
+!package.json
+!package-lock.json
+!LICENSE
+!src/
+!src/**
+!public/
+!public/**
+**/.env
+**/.env.*
+**/*.log
+**/*.sqlite*
+**/*.db
+**/*.db-*
+**/*.mmdb
+**/*.dat
+**/*.pem
+**/*.key
