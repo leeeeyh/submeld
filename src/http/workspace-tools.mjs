@@ -84,6 +84,8 @@ export async function workspaceTool(request, response, parts, services) {
     if (id === 'node-test')
       return json(response, await advanced.testNodes(await jsonBody(request)));
     if (id === 'lookup') return json(response, await advanced.lookupIp(await jsonBody(request)));
+    if (id === 'node-addresses')
+      return json(response, await advanced.lookupNodeAddresses(await jsonBody(request)));
     throw new AppError('找不到此工具', 404);
   }
 

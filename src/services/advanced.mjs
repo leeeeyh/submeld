@@ -14,11 +14,13 @@ import {
   validateLegacyPipeline,
 } from '../domain/validation.mjs';
 import { COMPATIBILITY_MATRIX } from './compatibility.mjs';
+import { inspectNodeAddresses, nodeAddressResolver } from './node-addresses.mjs';
 
 const PROBE_LIMIT = 12;
 const PROBE_TIMEOUT = 8_000;
 const MMDB_LIMIT = 128 * 1024 * 1024;
 const NOTIFIABLE_KINDS = new Set(['source', 'file', 'sync', 'publish', 'profile']);
+const regionNames = new Intl.DisplayNames(['zh-CN'], { type: 'region', fallback: 'none' });
 
 function serviceUrl(value, name, { https = false } = {}) {
   if (!value) return null;
@@ -37,7 +39,7 @@ function serviceUrl(value, name, { https = false } = {}) {
 
 function database(file, label) {
   let cache;
-  return async function read(address) {
+  return async function load() {
     if (!file) return null;
     try {
       const { size, mtimeMs, ino } = await stat(file);
@@ -47,10 +49,26 @@ function database(file, label) {
         const data = await readFile(file);
         cache = { key, reader: new Reader(data) };
       }
-      return cache.reader.get(address);
+      return cache.reader;
     } catch {
       throw new AppError(`无法读取 ${label} MMDB 数据库`, 503);
     }
+  };
+}
+
+function addressMetadata(ip, countryDb, asnDb) {
+  const country = countryDb?.get(ip)?.country;
+  const code = country?.iso_code;
+  const name = /^[A-Z]{2}$/.test(code ?? '')
+    ? (country.names?.['zh-CN'] ?? regionNames.of(code) ?? country.names?.en)
+    : null;
+  const asn = asnDb?.get(ip);
+  return {
+    ip,
+    country: name ? { code, name } : null,
+    asn: asn
+      ? { number: asn.autonomous_system_number, organization: asn.autonomous_system_organization }
+      : null,
   };
 }
 
@@ -122,6 +140,7 @@ export function advancedService({
   const asnFor = database(asnDbPath, 'ASN');
   const notifications = new Map();
   let runningProbe = false;
+  let runningAddressQuery = false;
 
   function status() {
     return {
@@ -276,19 +295,37 @@ export function advancedService({
     const address = requiredText(ip, 'IPv4 或 IPv6 地址', 45);
     if (!isIP(address)) throw new AppError('请输入有效的 IPv4 或 IPv6 地址');
     if (!countryDbPath && !asnDbPath) throw new AppError('请配置 MMDB 数据库', 503);
-    const [country, asn] = await Promise.all([countryFor(address), asnFor(address)]);
-    return {
-      ip: address,
-      country: country?.country
-        ? {
-            code: country.country.iso_code,
-            name: country.country.names?.['zh-CN'] ?? country.country.names?.en,
-          }
-        : null,
-      asn: asn
-        ? { number: asn.autonomous_system_number, organization: asn.autonomous_system_organization }
-        : null,
-    };
+    const [country, asn] = await Promise.all([countryFor(), asnFor()]);
+    return addressMetadata(address, country, asn);
+  }
+
+  async function lookupNodeAddresses({ sourceId, resolver = 'system' } = {}) {
+    const mode = choice(resolver, ['system', 'google'], 'DNS 查询方式');
+    const source = store.get('source', requiredText(sourceId, '订阅来源', 100));
+    const nodes = source.snapshot?.nodes ?? [];
+    if (!nodes.length) throw new AppError('这个订阅还没有可查询的节点，请先刷新订阅');
+    if (runningAddressQuery) throw new AppError('已有批量 IP 查询正在运行，请稍后重试', 409);
+    runningAddressQuery = true;
+    try {
+      const readerResults = await Promise.allSettled([countryFor(), asnFor()]);
+      const [country, asn] = readerResults.map((result) =>
+        result.status === 'fulfilled' ? result.value : null,
+      );
+      const result = await inspectNodeAddresses(nodes, {
+        resolver: nodeAddressResolver(mode, { request }),
+        databases: { country: Boolean(country), asn: Boolean(asn) },
+        metadata: (address) => addressMetadata(address, country, asn),
+      });
+      return {
+        ...result,
+        resolver: mode,
+        metadataIssues: readerResults
+          .filter((item) => item.status === 'rejected')
+          .map((item) => item.reason.message),
+      };
+    } finally {
+      runningAddressQuery = false;
+    }
   }
 
   async function sendNotice(payload) {
@@ -351,6 +388,7 @@ export function advancedService({
     previewModule,
     testNodes,
     lookupIp,
+    lookupNodeAddresses,
     notify,
     testWebhook: () => sendNotice({ kind: 'test', status: 'ok', at: new Date().toISOString() }),
     modules: () =>

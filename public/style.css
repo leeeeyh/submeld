@@ -897,6 +897,67 @@ details summary {
   gap: 12px;
 }
 
+.address-query-controls {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.address-query-controls label {
+  flex: 1 1 200px;
+  max-width: 380px;
+}
+.address-query-progress,
+.address-missing {
+  color: var(--muted);
+}
+.address-query-summary {
+  margin-bottom: 9px;
+}
+.address-table-wrap {
+  max-height: min(33rem, 60vh);
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+}
+.address-table {
+  width: 100%;
+  border-spacing: 0;
+  table-layout: fixed;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.address-table th,
+.address-table td {
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.address-table th {
+  position: sticky;
+  top: 0;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 620;
+}
+.address-table tr:last-child td {
+  border-bottom: 0;
+}
+.address-table td small {
+  display: block;
+  margin-top: 3px;
+}
+.address-list {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.address-table small + .address-list {
+  margin-top: 3px;
+}
+
 dialog {
   width: min(620px, calc(100% - 24px));
   max-height: calc(100dvh - 30px);
@@ -1411,6 +1472,42 @@ input[type='checkbox'] {
   align-self: end;
 }
 @media (max-width: 680px) {
+  .address-table,
+  .address-table tbody {
+    display: block;
+  }
+  .address-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .address-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px 10px;
+    padding: 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .address-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .address-table td {
+    padding: 0;
+    border-bottom: 0;
+  }
+  .address-table td:is(:first-child, :nth-child(2), :last-child) {
+    grid-column: 1 / -1;
+  }
+  .address-table td:nth-child(n + 2)::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: 12px;
+    margin-bottom: 2px;
+  }
   .exception-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

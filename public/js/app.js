@@ -423,6 +423,10 @@ document.addEventListener('click', async (event) => {
 document.addEventListener('change', async (event) => {
   const { target } = event;
   if (target.closest('#edit-form')) return changeEditor(event, state);
+  if (target.form?.id === 'node-address-form' && ['sourceId', 'resolver'].includes(target.name)) {
+    target.form.querySelector('[data-tool-result]').hidden = true;
+    target.form.querySelector('.form-error').hidden = true;
+  }
   if (target.id === 'convert-type') {
     const formats =
       target.value === 'rule'
@@ -497,6 +501,24 @@ const tools = {
       .filter(Boolean);
     const result = await request('/api/advanced/node-test', { method: 'POST', body });
     showResult(form, features.testResults(result));
+  },
+  async 'node-address-form'(form) {
+    const body = Object.fromEntries(new FormData(form));
+    const controls = [form.elements.sourceId, form.elements.resolver];
+    const progress = form.querySelector('.address-query-progress');
+    form.querySelector('[data-tool-result]').hidden = true;
+    for (const control of controls) control.disabled = true;
+    progress.hidden = false;
+    try {
+      const result = await request('/api/advanced/node-addresses', {
+        method: 'POST',
+        body,
+      });
+      showResult(form, features.nodeAddressResults(result));
+    } finally {
+      progress.hidden = true;
+      for (const control of controls) control.disabled = false;
+    }
   },
   async 'lookup-form'(form) {
     const body = Object.fromEntries(new FormData(form));

@@ -58,6 +58,8 @@ SubMeld 的应用代码、界面、品牌与测试样本独立实现。与 Sub-S
 - 文件可托管本地文本、远程规则和自定义 Mihomo 模板。定时同步支持 GitHub Secret Gist（持链接可见）和 GitLab 私有 Snippet（账户授权）。
 - HTTP-META 节点探测、MMDB 国家和 ASN 查询、Webhook 状态通知按需配置。新增配置项见 [.env.example](.env.example)，客户端与服务覆盖情况见 [兼容矩阵](docs/compatibility.md)。
 
+在「进阶工具」打开批量入口 IP 查询，选择已经刷新的订阅，即可查看其中节点的 A / AAAA 记录。重复主机只解析一次。查询读取节点快照，导出配置不会被改写。配置 MMDB 后可同时查看归属地与 ASN。默认使用系统 DNS，常见 Fake IP 段会单独标注。手动选用 Google 公共 DNS 时，只向该服务传送入口域名。结果描述 DNS 解析时的入口地址，实际出口需要通过节点发起连接确认。
+
 ## 代码结构
 
 ```text

@@ -183,10 +183,92 @@ function featureRow(title, enabled, note) {
   return `<div class="diagnosis-line feature-row"><div><strong>${title}</strong><small>${note}</small></div>${status(enabled ? '可用' : '未配置', enabled ? 'positive' : 'neutral')}</div>`;
 }
 
+function addressLookupPanel(sources) {
+  return `<section class="panel">
+    <div class="panel-header"><div><h2>批量查询节点入口 IP</h2><p>一次查看整条订阅的 IPv4、IPv6 和归属信息。实际出口需要另行探测。</p></div></div>
+    <form id="node-address-form" class="panel-form">
+      <div class="address-query-controls">
+        <label>选择订阅<select name="sourceId" required${sources.length ? '' : ' disabled'}>
+          ${sources.map(({ id, name, count }) => `<option value="${escape(id)}">${escape(name)} · ${escape(count)} 个节点</option>`).join('') || '<option value="">暂无已刷新的订阅</option>'}
+        </select></label>
+        <label>DNS 解析方式<select name="resolver"${sources.length ? '' : ' disabled'}>
+          <option value="system">系统 DNS</option>
+          <option value="google">Google 公共 DNS</option>
+        </select></label>
+        <button type="submit" class="button primary"${sources.length ? '' : ' disabled'}>${icon('magnifying-glass')} 查询入口 IP</button>
+      </div>
+      <small>系统 DNS 返回 Fake IP 时，可以手动切换。选择公共 DNS 会将入口域名发送给 Google 公共 DNS。</small>
+      <p class="address-query-progress" role="status" hidden>正在解析节点入口地址…</p>
+      <p class="form-error" role="alert" hidden></p>
+      <div data-tool-result hidden></div>
+    </form>
+  </section>`;
+}
+
+const ADDRESS_STATES = {
+  resolved: ['已解析', 'positive'],
+  partial: ['部分解析', 'warning'],
+  'fake-ip': ['Fake IP', 'warning'],
+  unresolved: ['未解析', 'warning'],
+  'no-host': ['无入口地址', 'neutral'],
+};
+
+function addressList(addresses) {
+  if (!addresses.length) return '<span class="address-missing">—</span>';
+  return `<ul class="address-list">${addresses
+    .map(({ ip, country, asn }) => {
+      const location = country?.name || country?.code;
+      const network =
+        asn &&
+        [asn.number == null ? '' : `AS${asn.number}`, asn.organization].filter(Boolean).join(' ');
+      return `<li><code>${escape(ip)}</code>${location || network ? `<small>${escape([location, network].filter(Boolean).join(' · '))}</small>` : ''}</li>`;
+    })
+    .join('')}</ul>`;
+}
+
+export function nodeAddressResults(result) {
+  const { totalNodes, distinctHosts, rows, databases, metadataIssues = [] } = result;
+  const missingDatabases = [!databases.country && '归属地', !databases.asn && 'ASN'].filter(
+    Boolean,
+  );
+  return `<div class="address-query-summary">
+    <p><strong>${escape(totalNodes)}</strong> 个节点 · <strong>${escape(distinctHosts)}</strong> 个不同入口 · ${result.resolver === 'google' ? 'Google 公共 DNS' : '系统 DNS'}</p>
+    ${
+      metadataIssues.length
+        ? `<small class="error-detail">${escape(metadataIssues.join(' · '))}</small>`
+        : missingDatabases.length
+          ? `<small>${missingDatabases.join('、')}需配置 MMDB。IPv4 和 IPv6 查询可直接使用。</small>`
+          : ''
+    }
+    ${result.resolver !== 'google' && rows.some(({ fakeIps }) => fakeIps.length) ? '<small>检测到 Fake IP，可选择 Google 公共 DNS 重查。</small>' : ''}
+  </div>
+  <div class="table-wrap address-table-wrap" tabindex="0" role="region" aria-label="节点入口 IP 查询结果">
+    <table class="address-table" role="table" aria-label="节点入口 IP">
+      <thead><tr><th scope="col">节点</th><th scope="col">入口主机</th><th scope="col">IPv4</th><th scope="col">IPv6</th><th scope="col">解析状态</th></tr></thead>
+      <tbody>${rows
+        .map(
+          (row) => `<tr role="row">
+        <td role="cell" data-label="节点"><strong>${escape(row.name)}</strong>${row.type ? `<small>${escape(row.type)}</small>` : ''}</td>
+        <td role="cell" data-label="入口主机">${row.host ? `<code>${escape(row.host)}</code>` : '<span class="address-missing">—</span>'}</td>
+        <td role="cell" data-label="IPv4">${addressList(row.ipv4)}</td>
+        <td role="cell" data-label="IPv6">${addressList(row.ipv6)}</td>
+        <td role="cell" data-label="解析状态">${status(...(ADDRESS_STATES[row.status] ?? ADDRESS_STATES.unresolved))}
+          ${row.fakeIps.length ? `<small>Fake IP 地址</small>${addressList(row.fakeIps.map((ip) => ({ ip })))}` : ''}
+          ${row.issues.map(({ family, message }) => `<small>${escape(family)} · ${escape(message)}</small>`).join('')}
+        </td>
+      </tr>`,
+        )
+        .join('')}</tbody>
+    </table>
+  </div>`;
+}
+
 export function advancedPage(state) {
   const capabilities = state.advanced;
+  const sources = state.sources.filter(({ count }) => count);
   return `${heading('进阶工具', '重用节点处理步骤，按需验证节点连通性、查询地区和发送通知。')}
   <div class="feature-stack">
+    ${addressLookupPanel(sources)}
     <section class="panel"><div class="panel-header"><div><h2>处理模块</h2><p>在订阅和导出配置中引用同一组处理步骤</p></div>${action('新建模块', 'plus', 'new-module', '', 'primary')}</div>
       ${
         state.modules.length
@@ -202,13 +284,12 @@ export function advancedPage(state) {
       }</section>
     <div class="tools-grid">
       <section class="panel"><div class="panel-header"><div><h2>节点连通性</h2><p>在服务端通过 HTTP-META 发起实际测试</p></div></div>
-        <form id="node-test-form" class="panel-form"><div class="fields two"><label>订阅<select name="sourceId" required>${state.sources
-          .filter(({ count }) => count)
+        <form id="node-test-form" class="panel-form"><div class="fields two"><label>订阅<select name="sourceId" required>${sources
           .map(({ id, name }) => `<option value="${escape(id)}">${escape(name)}</option>`)
           .join('')}</select></label>
         <label>测试方式<select name="mode"><option value="https">HTTPS 连通与延迟</option><option value="udp">UDP 连通</option></select></label></div>
         <label>节点名 <small>可留空，每行一项</small><textarea name="names" rows="2" spellcheck="false"></textarea><small>最多测试 ${capabilities.maxProbeNodes} 个。留空时按订阅顺序取样。</small></label>
-        <div class="actions"><button type="submit" class="button primary"${capabilities.httpMeta && state.sources.some(({ count }) => count) ? '' : ' disabled'}>${icon('pulse')} 开始测试</button></div>
+        <div class="actions"><button type="submit" class="button primary"${capabilities.httpMeta && sources.length ? '' : ' disabled'}>${icon('pulse')} 开始测试</button></div>
         <p class="form-error" hidden role="alert"></p><div class="feature-result" data-tool-result hidden></div></form>
       </section>
       <section class="panel"><div class="panel-header"><div><h2>地区与 ASN</h2><p>查询本机已配置的 MMDB 数据</p></div></div>
