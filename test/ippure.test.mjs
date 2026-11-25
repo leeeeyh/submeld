@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { createApp } from '../src/app.mjs';
 import { AppError } from '../src/domain/errors.mjs';
 import { ippureService } from '../src/services/ippure.mjs';
@@ -250,4 +251,132 @@ test('IPPure probe failures expose only a generic message and still enforce cool
   });
   time += 1000;
   await assert.rejects(service.checkNode(node), { status: 429 });
+});
+
+test('IPPure batch requires explicit authorization and a probe', () => {
+  const probe = async () => ({ ip: '203.0.113.4' });
+  assert.equal(ippureService({ probe }).checkBatchNode, undefined);
+  assert.equal(ippureService({ probe, batchAuthorized: 'true' }).checkBatchNode, undefined);
+  assert.equal(ippureService({ batchAuthorized: true }).checkBatchNode, undefined);
+  assert.equal(typeof ippureService({ probe, batchAuthorized: true }).checkBatchNode, 'function');
+});
+
+test('authorized IPPure queries execute one at a time and share manual spacing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 10_000 });
+  const release = Promise.withResolvers();
+  const calls = [];
+  const service = ippureService({
+    batchAuthorized: true,
+    async probe({ name }) {
+      calls.push({ name, at: Date.now() });
+      if (name === node.name) await release.promise;
+      return { ip: '203.0.113.4' };
+    },
+  });
+  const manual = service.checkNode(node);
+  const batch = [
+    service.checkBatchNode({ ...node, name: 'First' }),
+    service.checkBatchNode({ ...node, name: 'Second' }),
+  ];
+  await assert.rejects(service.checkNode(node), { status: 409 });
+  assert.equal(calls.length, 1);
+  release.resolve();
+  await manual;
+  await setImmediate();
+  await assert.rejects(service.checkNode(node), { status: 429 });
+  t.mock.timers.tick(2_999);
+  await setImmediate();
+  assert.equal(calls.length, 1);
+  t.mock.timers.tick(1);
+  await batch[0];
+  await setImmediate();
+  assert.equal(calls.length, 2);
+  t.mock.timers.tick(3_000);
+  await batch[1];
+  assert.deepEqual(calls, [
+    { name: node.name, at: 10_000 },
+    { name: 'First', at: 13_000 },
+    { name: 'Second', at: 16_000 },
+  ]);
+});
+
+test('IPPure quota blocks current and incoming batch calls for the provider Retry-After', async () => {
+  let time = 10_000;
+  let calls = 0;
+  const service = ippureService({
+    batchAuthorized: true,
+    now: () => time,
+    async probe() {
+      calls += 1;
+      if (calls === 1) {
+        const error = new AppError('upstream detail private-fixture', 429);
+        error.retryMs = 56_000;
+        throw error;
+      }
+      return { ip: '203.0.113.4' };
+    },
+  });
+  const quota = {
+    code: 'IPPURE_RATE_LIMIT',
+    status: 429,
+    retryMs: 56_000,
+    message: 'IPPure 返回请求频率限制，请稍后再试',
+  };
+  await Promise.all([
+    assert.rejects(service.checkBatchNode(node), quota),
+    assert.rejects(service.checkBatchNode(node), quota),
+  ]);
+  time += 55_000;
+  await assert.rejects(service.checkBatchNode(node), { ...quota, retryMs: 1_000 });
+  await assert.rejects(service.checkNode(node), { status: 429 });
+  assert.equal(calls, 1);
+  time += 1_000;
+  assert.equal((await service.checkBatchNode(node)).ip, '203.0.113.4');
+  assert.equal(calls, 2);
+});
+
+test('IPPure batch cancels waiting work and holds the active guard until cleanup', async () => {
+  let time = 10_000;
+  const active = new AbortController();
+  const queued = new AbortController();
+  const cooldown = new AbortController();
+  const cleanup = Promise.withResolvers();
+  const cancellation = { name: 'AbortError', status: 409, message: '已取消 IPPure 出口检测' };
+  const calls = [];
+  const service = ippureService({
+    batchAuthorized: true,
+    now: () => time,
+    async probe(_node, { signal } = {}) {
+      calls.push(signal);
+      if (signal) {
+        await once(signal, 'abort');
+        await cleanup.promise;
+        throw new Error('upstream detail private-fixture');
+      }
+      return { ip: '203.0.113.4' };
+    },
+  });
+  const stopped = assert.rejects(
+    service.checkBatchNode(node, { signal: active.signal }),
+    cancellation,
+  );
+  const skipped = assert.rejects(
+    service.checkBatchNode(node, { signal: queued.signal }),
+    cancellation,
+  );
+  queued.abort('private-fixture');
+  await skipped;
+  active.abort('private-fixture');
+  await assert.rejects(service.checkNode(node), { status: 409 });
+  cleanup.resolve();
+  await stopped;
+  const delayed = assert.rejects(
+    service.checkBatchNode(node, { signal: cooldown.signal }),
+    cancellation,
+  );
+  cooldown.abort('private-fixture');
+  await delayed;
+  assert.deepEqual(calls, [active.signal]);
+  time += 3_000;
+  assert.equal((await service.checkNode(node)).ip, '203.0.113.4');
 });

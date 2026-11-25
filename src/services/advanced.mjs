@@ -177,6 +177,7 @@ export function advancedService({
   webhookToken,
   mihomoBinary,
   ipPureProbe = createIppureProbe(mihomoBinary),
+  ipPureBatchAuthorized = false,
   request = fetch,
   probe = checkHttps,
 }) {
@@ -193,7 +194,11 @@ export function advancedService({
   const asnFor = database(asnDbPath, 'ASN');
   const cityFor = database(cityDbPath, 'City', 256 * 1024 * 1024);
   const notifications = new Map();
-  const ipPure = ippureService({ store, probe: ipPureProbe });
+  const ipPure = ippureService({
+    store,
+    probe: ipPureProbe,
+    batchAuthorized: ipPureBatchAuthorized,
+  });
   let runningProbe = false;
   let runningAddressQuery = false;
 
@@ -463,6 +468,7 @@ export function advancedService({
     listIppureNodes: ipPure.list,
     checkIppureExit: ipPure.check,
     checkIppureNode: ipPure.enabled ? ipPure.checkNode : undefined,
+    checkIppureBatchNode: ipPure.checkBatchNode,
     notify,
     testWebhook: () => sendNotice({ kind: 'test', status: 'ok', at: new Date().toISOString() }),
     modules: () =>

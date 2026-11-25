@@ -62,6 +62,7 @@ export function createApp(options = {}) {
     mediaProbe,
     locate: advanced.lookupExitLocation,
     checkQuality: advanced.checkIppureNode,
+    checkQualityBatch: advanced.checkIppureBatchNode,
   });
   store.observe(advanced.notify);
   const profiles = profileService({

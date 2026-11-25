@@ -11,6 +11,8 @@ const CONCURRENCY = 4;
 const MEDIA_CONCURRENCY = 2;
 const NODE_TIMEOUT_MS = 30_000;
 const RESULT_LIFETIME_MS = 24 * 60 * 60 * 1000;
+const QUALITY_LIFETIME_MS = 15 * 60 * 1000;
+const MAX_QUALITY_RESULTS = 10_000;
 const LABEL_LIMIT = 300;
 const UNKNOWN_SOURCE = '找不到可检测的订阅来源';
 const NODE_ID = /^[A-Za-z0-9_-]{43}(?:-[1-9]\d{0,7})?$/;
@@ -82,6 +84,22 @@ function validIp(value) {
   return typeof value === 'string' && isIP(value.trim()) ? value.trim() : null;
 }
 
+function qualityResult(result, at) {
+  const ip = validIp(result?.ip);
+  if (!ip) return null;
+  return {
+    ip,
+    fraudScore: isIP(ip) === 4 ? numeric(result.fraudScore, 0, 100) : null,
+    isResidential: typeof result.isResidential === 'boolean' ? result.isResidential : null,
+    isBroadcast: typeof result.isBroadcast === 'boolean' ? result.isBroadcast : null,
+    checkedAt: new Date(at).toISOString(),
+  };
+}
+
+function currentQuality(record, at) {
+  return record && (record.expiresAt === null || at < record.expiresAt);
+}
+
 function timedOut(error, deadline) {
   return deadline.aborted || error?.name === 'TimeoutError' || error?.status === 504;
 }
@@ -103,6 +121,7 @@ export function nodeStatusService({
   probe,
   locate,
   checkQuality,
+  checkQualityBatch,
   attributes,
   mediaProbe,
   now = Date.now,
@@ -110,10 +129,14 @@ export function nodeStatusService({
   const secret = randomBytes(32);
   const results = new Map();
   const mediaStates = new Map();
+  const qualities = new Map();
   let active = null;
   let latest = null;
   let mediaActive = null;
   let mediaLatest = null;
+  let updateActive = null;
+  let updateLatest = null;
+  let manualQuality = false;
   let stopped = false;
 
   function index() {
@@ -166,10 +189,15 @@ export function nodeStatusService({
   function prune(rows) {
     const at = now();
     for (const [id, result] of results) {
-      const activeResult = active?.ids.has(id) && active.info.status === 'running';
+      const activeResult = [active, updateActive].some(
+        (job) => job?.ids.has(id) && job.info.status === 'running',
+      );
       if (!activeResult && (!rows.has(id) || at - result.at >= RESULT_LIFETIME_MS)) {
         results.delete(id);
       }
+    }
+    for (const [id, record] of qualities) {
+      if (!rows.has(id) || !currentQuality(record, at)) qualities.delete(id);
     }
   }
 
@@ -178,6 +206,7 @@ export function nodeStatusService({
   }
 
   function publicRow({ info, node }) {
+    const quality = qualities.get(info.id);
     return {
       ...info,
       ...(results.get(info.id)?.row ?? {
@@ -189,6 +218,7 @@ export function nodeStatusService({
         attributes: attributes.describe(info.sourceId, node),
         mediaState: mediaStates.get(info.id) ?? 'unchecked',
       }),
+      ...(currentQuality(quality, now()) && { quality: { ...quality.value } }),
     };
   }
 
@@ -209,10 +239,12 @@ export function nodeStatusService({
     return {
       available: !stopped && typeof probe === 'function',
       ipPureAvailable: !stopped && typeof checkQuality === 'function',
+      ipPureBatchAvailable: !stopped && typeof checkQualityBatch === 'function',
       mediaAvailable: !stopped && Boolean(attributes) && typeof mediaProbe === 'function',
       sources: data.sources,
       job: latest && { ...latest },
       mediaJob: mediaLatest && { ...mediaLatest },
+      updateJob: updateState(),
       rows: scopedRows(data, sourceId).map(publicRow),
     };
   }
@@ -241,14 +273,28 @@ export function nodeStatusService({
     const row = index().rows.get(nodeId);
     if (!row) throw new AppError('节点已变化，请刷新节点列表', 409);
     if (!row.info.supported) throw new AppError('此节点没有可独立测试的代理入口', 422);
-    const result = await checkQuality(row.node);
-    if (!index().rows.has(nodeId)) throw new AppError('节点已变化，请刷新节点列表', 409);
-    return { id: nodeId, ...result };
+    if (updateActive || manualQuality)
+      throw new AppError('节点更新或质量检测正在运行，请稍后重试', 409);
+    manualQuality = true;
+    try {
+      const result = await checkQuality(row.node);
+      if (!index().rows.has(nodeId)) throw new AppError('节点已变化，请刷新节点列表', 409);
+      return { id: nodeId, ...result };
+    } finally {
+      manualQuality = false;
+    }
   }
 
   function finish(job, status) {
+    const time = now();
     job.info.status = status;
-    job.info.finishedAt = new Date(now()).toISOString();
+    job.info.finishedAt = new Date(time).toISOString();
+    if (job.info.stages?.quality) {
+      for (const id of job.ids) {
+        const quality = qualities.get(id);
+        if (quality?.batchId === job.info.id) quality.expiresAt = time + QUALITY_LIFETIME_MS;
+      }
+    }
   }
 
   function location(ip, job, signal) {
@@ -265,6 +311,11 @@ export function nodeStatusService({
     job.info.completed += 1;
     if (ok) job.info.ok += 1;
     else job.info.failed += 1;
+    if (job.parent) {
+      job.parent.completed += 1;
+      if (ok) job.parent.ok += 1;
+      else job.parent.failed += 1;
+    }
   }
 
   function settled(job, row, result, ok) {
@@ -277,6 +328,10 @@ export function nodeStatusService({
       attributes?.recordSample(info.sourceId, node, { ...output, ok });
     } catch {
       output.error ??= '未能保存本次稳定性记录';
+    }
+    if (ok && output.exitIp) {
+      const quality = qualities.get(info.id);
+      if (quality && quality.exitBasis !== output.exitIp) qualities.delete(info.id);
     }
     setResult(info.id, ok ? 'success' : 'failed', output);
     progress(job, ok);
@@ -336,11 +391,10 @@ export function nodeStatusService({
     }
 
     await Promise.all(Array.from({ length: Math.min(rows.length, concurrency) }, worker));
-    if (!job.controller.signal.aborted) finish(job, 'completed');
   }
 
   function assertAvailable() {
-    if (active || mediaActive)
+    if (active || mediaActive || updateActive || manualQuality)
       throw new AppError('上一批节点检测仍在运行或正在清理，请稍后重试', 409);
   }
 
@@ -377,9 +431,13 @@ export function nodeStatusService({
     for (const id of job.ids) setResult(id, 'queued');
     active = job;
     latest = job.info;
-    void work(job, supported, runNode, CONCURRENCY).finally(() => {
-      active = null;
-    });
+    void work(job, supported, runNode, CONCURRENCY)
+      .then(() => {
+        if (!job.controller.signal.aborted) finish(job, 'completed');
+      })
+      .finally(() => {
+        active = null;
+      });
     return { job: { ...job.info } };
   }
 
@@ -449,9 +507,13 @@ export function nodeStatusService({
     for (const id of job.ids) mediaStates.set(id, 'queued');
     mediaActive = job;
     mediaLatest = job.info;
-    void work(job, rows, runMedia, MEDIA_CONCURRENCY).finally(() => {
-      mediaActive = null;
-    });
+    void work(job, rows, runMedia, MEDIA_CONCURRENCY)
+      .then(() => {
+        if (!job.controller.signal.aborted) finish(job, 'completed');
+      })
+      .finally(() => {
+        mediaActive = null;
+      });
     return { job: { ...job.info } };
   }
 
@@ -468,13 +530,152 @@ export function nodeStatusService({
     return { job: mediaLatest && { ...mediaLatest } };
   }
 
+  function updateState() {
+    return (
+      updateLatest && {
+        ...updateLatest,
+        stages: Object.fromEntries(
+          Object.entries(updateLatest.stages).map(([name, stage]) => [name, { ...stage }]),
+        ),
+      }
+    );
+  }
+
+  async function updateQuality(job, rows) {
+    const { signal } = job.controller;
+    for (const { info, node } of rows) {
+      if (signal.aborted) return;
+      try {
+        const record = await checkQualityBatch(node, { signal });
+        if (signal.aborted) return;
+        const at = now();
+        const value = qualityResult(record, at);
+        if (value) {
+          qualities.delete(info.id);
+          qualities.set(info.id, {
+            expiresAt: null,
+            batchId: job.parent.id,
+            value,
+            exitBasis: results.get(info.id)?.row.exitIp ?? value.ip,
+          });
+          if (qualities.size > MAX_QUALITY_RESULTS) qualities.delete(qualities.keys().next().value);
+        }
+        progress(job, Boolean(value));
+      } catch (error) {
+        if (signal.aborted) return;
+        progress(job, false);
+        if (error?.status === 429 || error?.code === 'IPPURE_RATE_LIMIT') {
+          job.info.status = 'limited';
+          return;
+        }
+      }
+    }
+  }
+
+  async function runUpdate(job, rows) {
+    const { info, controller } = job;
+    for (const [name, stage] of Object.entries(info.stages)) {
+      if (controller.signal.aborted) return;
+      stage.status = 'running';
+      const phase = { info: stage, parent: info, controller };
+      if (name === 'exit') {
+        phase.locations = new Map();
+        for (const id of job.ids) setResult(id, 'queued');
+        await work(phase, rows, runNode, CONCURRENCY);
+      } else if (name === 'media') {
+        phase.info.services = MEDIA_SERVICES;
+        mediaStates.clear();
+        for (const id of job.ids) mediaStates.set(id, 'queued');
+        await work(phase, rows, runMedia, MEDIA_CONCURRENCY);
+      } else {
+        await updateQuality(phase, rows);
+      }
+      if (stage.status === 'running') stage.status = 'completed';
+    }
+    if (!controller.signal.aborted) finish(job, 'completed');
+  }
+
+  function startUpdate({ sourceId = 'all', nodeIds } = {}) {
+    const enabled = [
+      ...(typeof probe === 'function' ? ['exit'] : []),
+      ...(attributes && typeof mediaProbe === 'function' ? ['media'] : []),
+      ...(typeof checkQualityBatch === 'function' ? ['quality'] : []),
+    ];
+    if (stopped || !enabled.length) throw new AppError('节点检测服务未配置或不可用', 503);
+    assertAvailable();
+    const data = index();
+    prune(data.rows);
+    const scoped = scopedRows(data, sourceId);
+    const candidates = nodeIds === undefined ? scoped : select(scoped, nodeIds);
+    const rows = candidates.filter(({ info }) => info.supported);
+    if (!rows.length) throw new AppError('没有可独立检测的节点');
+    const stages = Object.fromEntries(
+      enabled.map((name) => [
+        name,
+        { total: rows.length, completed: 0, ok: 0, failed: 0, status: 'queued' },
+      ]),
+    );
+    const job = jobFor(rows, {
+      sourceId,
+      nodeCount: rows.length,
+      total: rows.length * enabled.length,
+      stages,
+    });
+    updateActive = job;
+    updateLatest = job.info;
+    void runUpdate(job, rows)
+      .catch(() => cancelUpdate({ id: job.info.id }))
+      .finally(() => {
+        updateActive = null;
+      });
+    return { job: updateState() };
+  }
+
+  function cancelUpdate({ id } = {}) {
+    if (id && id !== updateLatest?.id) throw new AppError('节点更新任务不存在', 404);
+    if (updateActive?.info.status === 'running') {
+      const { controller, info, ids } = updateActive;
+      finish(updateActive, 'cancelled');
+      controller.abort();
+      if (info.stages.exit?.status === 'running') {
+        for (const rowId of ids) {
+          if (['queued', 'running'].includes(results.get(rowId)?.row.status))
+            setResult(rowId, 'cancelled');
+        }
+      }
+      if (info.stages.media?.status === 'running') {
+        for (const rowId of ids) {
+          if (['queued', 'running'].includes(mediaStates.get(rowId)))
+            mediaStates.set(rowId, 'cancelled');
+        }
+      }
+      for (const stage of Object.values(info.stages)) {
+        if (['queued', 'running'].includes(stage.status)) stage.status = 'cancelled';
+      }
+    }
+    return { job: updateState() };
+  }
+
   function stop() {
     stopped = true;
     cancel();
     cancelMedia();
+    cancelUpdate();
     results.clear();
     mediaStates.clear();
+    qualities.clear();
   }
 
-  return { view, start, cancel, checkIppure, editTags, startMedia, cancelMedia, stop };
+  return {
+    view,
+    start,
+    cancel,
+    checkIppure,
+    editTags,
+    startMedia,
+    cancelMedia,
+    startUpdate,
+    cancelUpdate,
+    stop,
+  };
 }

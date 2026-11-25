@@ -443,3 +443,315 @@ test('bulk tags and confirmations return updated rows and fail on stale IDs befo
     ),
   );
 });
+
+async function updated(service) {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const result = service.view();
+    if (result.updateJob?.status !== 'running') return result;
+    await setTimeout(5);
+  }
+  assert.fail('Unified node update did not complete');
+}
+
+test('unified update runs enabled stages in order, scopes to explicit rows, and returns expiring quality', async (t) => {
+  const calls = [];
+  let timestamp = 5_000;
+  let qualityActive = 0;
+  let qualityPeak = 0;
+  const { service, source, store } = driver(t, {
+    annotate: true,
+    now: () => timestamp,
+    async probe(proxy) {
+      calls.push(['exit', proxy.name]);
+      return { ip: '203.0.113.10', latencyMs: 15 };
+    },
+    async locate() {
+      return { countryCode: 'US' };
+    },
+    async mediaProbe(proxy, { services }) {
+      calls.push(['media', proxy.name]);
+      return Object.fromEntries(
+        services.map((id) => [id, { status: 'reachable', detail: 'fixture' }]),
+      );
+    },
+    async checkQualityBatch(proxy, { signal }) {
+      assert.equal(signal.aborted, false);
+      calls.push(['quality', proxy.name]);
+      qualityActive += 1;
+      qualityPeak = Math.max(qualityPeak, qualityActive);
+      await setImmediate();
+      qualityActive -= 1;
+      return {
+        ip: '203.0.113.10',
+        fraudScore: 0,
+        isResidential: false,
+        isBroadcast: false,
+        privateMetadata: 'not-returned',
+      };
+    },
+  });
+  const first = source('A', [node(1), node(2), node(3)]);
+  const second = source('B', [node(4)]);
+  const view = service.view();
+  assert.equal(view.ipPureBatchAvailable, true);
+  assert.equal(view.ipPureAvailable, false);
+  assert.equal(calls.length, 0);
+  assert.throws(
+    () =>
+      service.startUpdate({ sourceId: first.id, nodeIds: [service.view(second.id).rows[0].id] }),
+    { status: 409 },
+  );
+  const selection = view.rows.filter(({ name }) => ['Test node 1', 'Test node 3'].includes(name));
+  const nodeIds = selection.map(({ id }) => id);
+  const { job } = service.startUpdate({ sourceId: first.id, nodeIds });
+  assert.equal(job.nodeCount, 2);
+  assert.equal(job.total, 6);
+  assert.equal(job.stages.exit.status, 'running');
+  assert.equal(job.stages.quality.status, 'queued');
+  assert.throws(() => service.start(), { status: 409 });
+  assert.throws(() => service.startMedia({ nodeIds }), { status: 409 });
+  assert.throws(() => service.startUpdate(), { status: 409 });
+
+  const finished = await updated(service);
+  assert.equal(finished.updateJob.status, 'completed');
+  assert.equal(finished.updateJob.completed, 6);
+  assert.equal(finished.updateJob.ok, 6);
+  assert.equal(finished.updateJob.failed, 0);
+  assert.equal(qualityPeak, 1);
+  assert.deepEqual(
+    calls.map(([phase]) => phase),
+    ['exit', 'exit', 'media', 'media', 'quality', 'quality'],
+  );
+  assert.ok(calls.every(([, name]) => selection.some((row) => row.name === name)));
+  for (const result of finished.rows.filter(({ id }) => nodeIds.includes(id))) {
+    assert.equal(result.attributes.countryCode, 'US');
+    assert.equal(result.attributes.media.netflix.probe.status, 'reachable');
+    assert.deepEqual(result.quality, {
+      ip: '203.0.113.10',
+      fraudScore: 0,
+      isResidential: false,
+      isBroadcast: false,
+      checkedAt: new Date(timestamp).toISOString(),
+    });
+  }
+  assert.ok(
+    finished.rows.filter(({ id }) => !nodeIds.includes(id)).every((entry) => !entry.quality),
+  );
+  assert.equal(store.list('node-attributes').length, 3);
+  assert.doesNotMatch(JSON.stringify(store.list('node-attributes')), /fraudScore|privateMetadata/);
+  assert.doesNotMatch(JSON.stringify(finished), /not-returned|test-password/);
+  timestamp += 15 * 60 * 1000;
+  assert.ok(service.view().rows.every((entry) => !entry.quality));
+});
+
+test('unified update remains available with standalone-only provider and defaults to every enabled node', async (t) => {
+  let qualityCalls = 0;
+  const { service, source } = driver(t, {
+    async probe() {
+      return { ip: '192.0.2.1', latencyMs: 0 };
+    },
+    async checkQuality() {
+      qualityCalls += 1;
+      return { ip: '192.0.2.1' };
+    },
+  });
+  source(
+    'A',
+    Array.from({ length: 33 }, (_, index) => node(index)),
+  );
+  source(
+    'B',
+    Array.from({ length: 31 }, (_, index) => node(33 + index)),
+  );
+  source('Disabled', [node(64)], false);
+  assert.equal(service.view().ipPureAvailable, true);
+  assert.equal(service.view().ipPureBatchAvailable, false);
+  assert.deepEqual(Object.keys(service.startUpdate().job.stages), ['exit']);
+  const result = await updated(service);
+  assert.equal(result.updateJob.total, 64);
+  assert.equal(result.updateJob.completed, 64);
+  assert.equal(qualityCalls, 0);
+});
+
+test('quality stage stops at rate limit, keeps the first result, and leaves later rows untested', async (t) => {
+  const qualityCalls = [];
+  const { service, source } = driver(t, {
+    async checkQualityBatch(proxy) {
+      qualityCalls.push(proxy.name);
+      if (qualityCalls.length === 2) {
+        throw Object.assign(new Error('internal-provider-response'), {
+          status: 429,
+          code: 'IPPURE_RATE_LIMIT',
+        });
+      }
+      return { ip: '2001:db8::1', fraudScore: 42 };
+    },
+  });
+  source('A', [node(1), node(2), node(3), node(4)]);
+  service.startUpdate();
+  const result = await updated(service);
+  assert.equal(result.updateJob.status, 'completed');
+  assert.deepEqual(result.updateJob.stages.quality, {
+    total: 4,
+    completed: 2,
+    ok: 1,
+    failed: 1,
+    status: 'limited',
+  });
+  assert.equal(result.updateJob.completed, 2);
+  assert.deepEqual(qualityCalls, ['Test node 1', 'Test node 2']);
+  assert.equal(result.rows[0].quality.fraudScore, null);
+  assert.ok(result.rows.slice(1).every((row) => !row.quality));
+  assert.doesNotMatch(JSON.stringify(result), /internal-provider-response/);
+});
+
+test('cancelling unified media preserves exit results, cancels queued quality and holds the job lock for cleanup', async (t) => {
+  const started = deferred();
+  const cleaned = deferred();
+  let qualityCalls = 0;
+  const { service, source } = driver(t, {
+    annotate: true,
+    async probe() {
+      return { ip: '192.0.2.25', latencyMs: 2 };
+    },
+    async mediaProbe(_node, { signal }) {
+      started.resolve();
+      try {
+        await setTimeout(10_000, undefined, { signal });
+      } catch {
+        await cleaned.promise;
+        throw new Error('probe stopped');
+      }
+    },
+    async checkQualityBatch() {
+      qualityCalls += 1;
+      return { ip: '192.0.2.25' };
+    },
+  });
+  source('A', [node(1), node(2), node(3)]);
+  const { job } = service.startUpdate();
+  await started.promise;
+  assert.throws(() => service.cancelUpdate({ id: 'stale' }), { status: 404 });
+  assert.equal(service.cancelUpdate({ id: job.id }).job.status, 'cancelled');
+  assert.throws(() => service.startUpdate(), { status: 409 });
+  let state = service.view();
+  assert.equal(state.updateJob.stages.exit.status, 'completed');
+  assert.equal(state.updateJob.stages.media.status, 'cancelled');
+  assert.equal(state.updateJob.stages.quality.status, 'cancelled');
+  assert.ok(
+    state.rows.every(
+      ({ status, mediaState }) => status === 'success' && mediaState === 'cancelled',
+    ),
+  );
+  assert.equal(qualityCalls, 0);
+  cleaned.resolve();
+  await setImmediate();
+  state = service.view();
+  assert.equal(state.updateJob.completed, 3);
+  assert.equal(state.updateJob.status, 'cancelled');
+});
+
+test('a later exit change invalidates recent quality for the same node', async (t) => {
+  let exitIp = '192.0.2.1';
+  const { service, source } = driver(t, {
+    async probe() {
+      return { ip: exitIp, latencyMs: 0 };
+    },
+    async checkQualityBatch() {
+      return { ip: '192.0.2.41', fraudScore: 1 };
+    },
+  });
+  source('A', [node(1)]);
+  service.startUpdate();
+  assert.equal((await updated(service)).rows[0].quality.ip, '192.0.2.41');
+  exitIp = '192.0.2.2';
+  service.start();
+  const { rows } = await finished(service);
+  assert.equal(rows[0].exitIp, '192.0.2.2');
+  assert.equal(rows[0].quality, undefined);
+});
+
+test('unified update continues after individual failures and only publishes completed quality on cancel', async (t) => {
+  const runningQuality = deferred();
+  const { service, source } = driver(t, {
+    async probe(proxy) {
+      if (proxy.name === 'Test node 1') throw new Error('exit probe fault');
+      return { ip: '192.0.2.20', latencyMs: 1 };
+    },
+    async checkQualityBatch(proxy, { signal }) {
+      if (proxy.name === 'Test node 1') throw new Error('quality probe fault');
+      if (proxy.name === 'Test node 3') {
+        runningQuality.resolve();
+        await setTimeout(10_000, undefined, { signal });
+      }
+      return { ip: '192.0.2.20', fraudScore: 1 };
+    },
+  });
+  source('A', [node(1), node(2), node(3), node(4)]);
+  service.startUpdate();
+  await runningQuality.promise;
+  service.cancelUpdate();
+  await setImmediate();
+  const { updateJob, rows } = service.view();
+  assert.equal(updateJob.status, 'cancelled');
+  assert.deepEqual(updateJob.stages.exit, {
+    total: 4,
+    completed: 4,
+    ok: 3,
+    failed: 1,
+    status: 'completed',
+  });
+  assert.deepEqual(updateJob.stages.quality, {
+    total: 4,
+    completed: 2,
+    ok: 1,
+    failed: 1,
+    status: 'cancelled',
+  });
+  assert.equal(updateJob.completed, 6);
+  assert.equal(rows[1].quality.ip, '192.0.2.20');
+  assert.ok(rows.filter((_, index) => index !== 1).every((row) => !row.quality));
+});
+
+test('quality stays visible throughout a long batch and expires after completion without touching old rows', async (t) => {
+  const waiting = deferred();
+  const release = deferred();
+  const fifteenMinutes = 15 * 60 * 1000;
+  const fourteenMinutes = 14 * 60 * 1000;
+  let timestamp = 4000;
+  const { service, source } = driver(t, {
+    now: () => timestamp,
+    async checkQualityBatch(proxy) {
+      if (proxy.name === 'Test node 2') {
+        waiting.resolve();
+        await release.promise;
+      }
+      return { ip: '192.0.2.54', fraudScore: 2 };
+    },
+  });
+  source('A', [node(1), node(2), node(3)]);
+  const ids = service.view().rows.map(({ id }) => id);
+  const checkedAt = new Date(timestamp).toISOString();
+  service.startUpdate({ nodeIds: ids.slice(0, 2) });
+  await waiting.promise;
+  timestamp += fifteenMinutes + 60000;
+  assert.equal(service.view().rows[0].quality.checkedAt, checkedAt);
+  release.resolve();
+  await updated(service);
+
+  timestamp += fourteenMinutes;
+  assert.deepEqual(
+    service.view().rows.map(({ quality }) => Boolean(quality)),
+    [true, true, false],
+  );
+  service.startUpdate({ nodeIds: [ids[2]] });
+  await updated(service);
+
+  timestamp += 60_000;
+  assert.deepEqual(
+    service.view().rows.map(({ quality }) => Boolean(quality)),
+    [false, false, true],
+  );
+  timestamp += fourteenMinutes;
+  assert.ok(service.view().rows.every(({ quality }) => !quality));
+});

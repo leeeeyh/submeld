@@ -17,27 +17,29 @@ const PROBE_STATES = {
 const percentage = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 });
 const names = new Intl.DisplayNames(['zh-CN'], { type: 'region' });
 
-function streamingMarkup(row, service, label) {
+export function streamingMarkup(row, service) {
   const { probe, confirmation } = row.attributes?.media?.[service] || {};
   const [state, style] = PROBE_STATES[probe?.status] || ['未测', 'neutral'];
   const tested = probe?.stale ? `${state}（旧）` : state;
-  const played = confirmation ? ` · ${confirmation.stale ? '曾确认' : '已确认播放'}` : '';
+  const played = confirmation ? (confirmation.stale ? '曾确认' : '已确认播放') : '';
+  const label = `${STREAMING_SERVICES[service]} ${tested}${played ? ` · ${played}` : ''}`;
   return `<button type="button" class="node-tag ${probe?.stale ? 'neutral' : style}" data-node-action="playback"
-    data-node-id="${escape(row.id)}" data-service="${service}" aria-haspopup="dialog">${label} ${tested}${played}</button>`;
+    data-node-id="${escape(row.id)}" data-service="${service}" aria-label="${escape(label)}" aria-haspopup="dialog">${tested}</button>
+    ${played ? `<small>${played}</small>` : ''}`;
 }
 
-export function nodeTagsMarkup(row) {
-  const { multiplier, tags = [], stability } = row.attributes || {};
-  const samples = stability?.samples || 0;
-  const stabilityLabel = Number.isFinite(stability?.successRate)
-    ? `稳定性 ${percentage.format(stability.successRate / 100)} · ${samples} 次`
-    : '稳定性待测';
+export function stabilityMarkup(stability) {
+  if (!Number.isFinite(stability?.successRate)) return '待测';
+  const rate = percentage.format(stability.successRate / 100);
+  const median = Number.isFinite(stability.medianMs)
+    ? ` · 中位 ${escape(stability.medianMs)} ms`
+    : '';
+  return `<span title="最近 24 小时的出口检测">${escape(rate)}</span><small>${escape(stability.samples || 0)} 次${median}</small>`;
+}
+
+export function manualTagsMarkup(row) {
+  const tags = row.attributes?.tags || [];
   return `<div class="node-tag-list">
-    <span class="node-tag neutral" title="从节点名称识别">${Number.isFinite(multiplier) ? `倍率 ${escape(multiplier)}×` : '倍率未识别'}</span>
-    ${Object.entries(STREAMING_SERVICES).map(([service, label]) => streamingMarkup(row, service, label)).join('')}
-    ${row.mediaState === 'queued' || row.mediaState === 'running'
-      ? `<span class="node-tag neutral">${row.mediaState === 'queued' ? '流媒体检测排队中' : '流媒体检测中'}</span>` : ''}
-    <span class="node-tag neutral" title="最近 24 小时的出口检测">${escape(stabilityLabel)}${Number.isFinite(stability?.medianMs) ? ` · 中位 ${escape(stability.medianMs)} ms` : ''}</span>
     ${tags.map((tag) => `<span class="node-tag manual">${escape(tag)}</span>`).join('')}
     <button type="button" class="node-tag node-tag-edit" data-node-action="edit-tags" data-node-id="${escape(row.id)}"
       aria-label="编辑 ${escape(row.name)} 的手动标签" aria-haspopup="dialog">${tags.length ? '编辑标签' : '添加标签'}</button>
@@ -101,20 +103,13 @@ function playbackMarkup(row, service) {
 
 function editTagsMarkup(rows) {
   const tags = rows.length === 1 ? rows[0].attributes?.tags || [] : [];
-  const extra = rows.length === 1
-    ? `<p><strong>${escape(rows[0].name)}</strong></p>`
-    : `<p>应用到选中的 ${rows.length} 个节点。</p>
+  const extra =
+    rows.length === 1
+      ? `<p><strong>${escape(rows[0].name)}</strong></p>`
+      : `<p>应用到选中的 ${rows.length} 个节点。</p>
       <label>操作<select name="operation"><option value="add">添加标签</option><option value="remove">移除标签</option></select></label>`;
   return `${extra}<label>手动标签<textarea name="tags" rows="4" placeholder="日常&#10;备用&#10;家宽">${escape(tags.join('\n'))}</textarea></label>
     <small>每行一个标签。${rows.length === 1 ? '清空后保存会移除此节点的所有手动标签。' : ''}</small>`;
-}
-
-function mediaMarkup(rows) {
-  return `<p>为选中的 ${rows.length} 个节点检测到这些服务的 TLS 连通性。</p>
-    <fieldset class="node-tag-streaming-choices"><legend>选择服务</legend>
-      ${Object.entries(STREAMING_SERVICES).map(([service, name]) => `<label class="node-tag-check"><input type="checkbox" name="services" value="${service}" checked>${name}</label>`).join('')}
-    </fieldset>
-    <small>服务可看到探测连接的出口地址。实际播放请在对应服务的标签中手动记录。</small>`;
 }
 
 export function mountNodeTagDialog(dialog, { onSaved, onClose }) {
@@ -138,15 +133,11 @@ export function mountNodeTagDialog(dialog, { onSaved, onClose }) {
     if (mode === 'playback') {
       title.textContent = `${STREAMING_SERVICES[service]} · 播放记录`;
       body.innerHTML = playbackMarkup(rows[0], service);
-    } else if (mode === 'media') {
-      title.textContent = '检测流媒体连通性';
-      body.innerHTML = mediaMarkup(rows);
     } else {
       title.textContent = '编辑手动标签';
       body.innerHTML = editTagsMarkup(rows);
     }
     showError();
-    save.textContent = mode === 'media' ? '开始检测' : '保存';
     dialog.showModal();
   }
 
@@ -168,27 +159,28 @@ export function mountNodeTagDialog(dialog, { onSaved, onClose }) {
       const confirmed = values.has('confirmed');
       const region = String(values.get('region') || '').trim();
       payload.playback = { service, confirmed, ...(confirmed && region && { region }) };
-    } else if (mode === 'media') {
-      payload.services = values.getAll('services');
-      if (!payload.services.length) return showError('请选择至少一项流媒体服务。');
     } else {
-      const tags = String(values.get('tags') || '').split('\n').map((tag) => tag.trim()).filter(Boolean);
+      const tags = String(values.get('tags') || '')
+        .split('\n')
+        .map((tag) => tag.trim())
+        .filter(Boolean);
       payload.tags = [...new Set(tags)];
       payload.operation = values.get('operation') || 'replace';
-      if (!payload.tags.length && payload.operation !== 'replace') return showError('请填写要添加或移除的标签。');
+      if (!payload.tags.length && payload.operation !== 'replace')
+        return showError('请填写要添加或移除的标签。');
     }
     showError();
     submitting = true;
     close.disabled = true;
     save.disabled = true;
     try {
-      const result = await request(`/api/advanced/node-status/${mode === 'media' ? 'media' : 'tags'}`, {
+      await request('/api/advanced/node-status/tags', {
         method: 'POST',
         body: payload,
       });
       if (dialog.isConnected) {
         dialog.close();
-        void onSaved(mode, result);
+        void onSaved(mode);
       }
     } catch (failure) {
       showError(failure.message);
