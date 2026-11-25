@@ -79,6 +79,9 @@ export async function workspaceTool(request, response, parts, services) {
     }
   }
 
+  if (area === 'advanced' && id === 'ippure-nodes' && action && method === 'GET') {
+    return json(response, advanced.listIppureNodes(action));
+  }
   if (area === 'advanced' && method === 'POST') {
     if (id === 'webhook') return json(response, await advanced.testWebhook());
     if (id === 'node-test')
@@ -86,6 +89,8 @@ export async function workspaceTool(request, response, parts, services) {
     if (id === 'lookup') return json(response, await advanced.lookupIp(await jsonBody(request)));
     if (id === 'node-addresses')
       return json(response, await advanced.lookupNodeAddresses(await jsonBody(request)));
+    if (id === 'ippure-exit')
+      return json(response, await advanced.checkIppureExit(await jsonBody(request)));
     throw new AppError('找不到此工具', 404);
   }
 

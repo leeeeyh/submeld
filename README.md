@@ -60,6 +60,8 @@ SubMeld 的应用代码、界面、品牌与测试样本独立实现。与 Sub-S
 
 在「进阶工具」打开批量入口 IP 查询，选择已经刷新的订阅，即可查看其中节点的 A / AAAA 记录。重复主机只解析一次。查询读取节点快照，导出配置不会被改写。配置 MMDB 后可同时查看归属地与 ASN。默认使用系统 DNS，常见 Fake IP 段会单独标注。手动选用 Google 公共 DNS 时，只向该服务传送入口域名。结果描述 DNS 解析时的入口地址，实际出口需要通过节点发起连接确认。
 
+设置 `SUBMELD_MIHOMO_BIN` 后，可在「进阶工具」手动选择一个节点，通过临时 Mihomo 进程请求 IPPure。界面显示 IPPure 看到的出口 IP，以及接口返回的地区、ASN、风险分和网络标记。结果仅在当前页面展示。IPPure 会看到所选节点的出口 IP。[IPPure 我的 IP 信息 API](https://ippure.com/MyIP-Info-API.html)
+
 ## 代码结构
 
 ```text

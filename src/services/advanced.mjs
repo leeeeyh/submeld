@@ -15,6 +15,7 @@ import {
 } from '../domain/validation.mjs';
 import { COMPATIBILITY_MATRIX } from './compatibility.mjs';
 import { inspectNodeAddresses, nodeAddressResolver } from './node-addresses.mjs';
+import { createIppureProbe, ippureService } from './ippure.mjs';
 
 const PROBE_LIMIT = 12;
 const PROBE_TIMEOUT = 8_000;
@@ -124,6 +125,8 @@ export function advancedService({
   asnDbPath,
   webhookUrl,
   webhookToken,
+  mihomoBinary,
+  ipPureProbe = createIppureProbe(mihomoBinary),
   request = fetch,
   probe = checkHttps,
 }) {
@@ -139,6 +142,7 @@ export function advancedService({
   const countryFor = database(countryDbPath, 'Country');
   const asnFor = database(asnDbPath, 'ASN');
   const notifications = new Map();
+  const ipPure = ippureService({ store, probe: ipPureProbe });
   let runningProbe = false;
   let runningAddressQuery = false;
 
@@ -147,6 +151,7 @@ export function advancedService({
       scriptModules: true,
       legacyModules: Boolean(compatibility?.enabled),
       httpMeta: Boolean(meta),
+      ipPure: ipPure.enabled,
       countryDb: Boolean(countryDbPath),
       asnDb: Boolean(asnDbPath),
       webhook: Boolean(webhook),
@@ -389,6 +394,8 @@ export function advancedService({
     testNodes,
     lookupIp,
     lookupNodeAddresses,
+    listIppureNodes: ipPure.list,
+    checkIppureExit: ipPure.check,
     notify,
     testWebhook: () => sendNotice({ kind: 'test', status: 'ok', at: new Date().toISOString() }),
     modules: () =>

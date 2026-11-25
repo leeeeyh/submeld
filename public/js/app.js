@@ -68,6 +68,8 @@ function render() {
       ? `<div class="notice">预览失败：${views.escape(previewMessage)}</div>`
       : '';
   app.innerHTML = views.shell(page, state, alert + pages[page](state, preview), passwordRequired);
+  const exitForm = app.querySelector('#ippure-exit-form');
+  if (exitForm && !exitForm.elements.sourceId.disabled) void loadIpPureNodes(exitForm);
   const navigation = app.querySelector('.sidebar nav');
   const activeNav = navigation.querySelector('[aria-current="page"]');
   if (activeNav && navigation.scrollWidth > navigation.clientWidth) {
@@ -201,6 +203,50 @@ function showResult(form, html) {
   const result = form.querySelector('[data-tool-result]');
   result.innerHTML = html;
   result.hidden = false;
+}
+
+async function loadIpPureNodes(form) {
+  const { sourceId, nodeIndex } = form.elements;
+  const button = form.querySelector('button[type="submit"]');
+  const progress = form.querySelector('.address-query-progress');
+  const errorMessage = form.querySelector('.form-error');
+  const retry = form.querySelector('[data-ippure-retry]');
+  errorMessage.hidden = true;
+  retry.hidden = true;
+  form.querySelector('[data-tool-result]').hidden = true;
+  button.disabled = true;
+  nodeIndex.disabled = true;
+  nodeIndex.replaceChildren(new Option('正在加载节点…', ''));
+  sourceId.disabled = true;
+  progress.textContent = '正在加载节点列表…';
+  progress.hidden = false;
+  try {
+    const { nodes, version } = await request(
+      `/api/advanced/ippure-nodes/${encodeURIComponent(sourceId.value)}`,
+    );
+    form.dataset.nodeVersion = version ?? '';
+    const available = nodes.some(({ supported }) => supported);
+    const placeholder = new Option(available ? '请选择节点' : '没有支持出口检测的节点', '');
+    placeholder.disabled = true;
+    nodeIndex.replaceChildren(
+      placeholder,
+      ...nodes.map(({ index, name, type, supported }) => {
+        const option = new Option(`${name} · ${type}${supported ? '' : '（暂不支持）'}`, index);
+        option.disabled = !supported;
+        return option;
+      }),
+    );
+    nodeIndex.value = '';
+    nodeIndex.disabled = !available;
+  } catch (error) {
+    errorMessage.textContent = error.message;
+    errorMessage.hidden = false;
+    nodeIndex.replaceChildren(new Option('加载节点失败', ''));
+    retry.hidden = false;
+  } finally {
+    progress.hidden = true;
+    sourceId.disabled = false;
+  }
 }
 
 function confirm(title, detail, label) {
@@ -393,6 +439,7 @@ const actions = {
   },
   'import-backup': () => document.querySelector('#archive-file')?.click(),
   'restore-backup': () => document.querySelector('#encrypted-file')?.click(),
+  'reload-ippure-nodes': (_id, button) => loadIpPureNodes(button.form),
 };
 
 for (const kind of Object.keys(endpoints)) {
@@ -423,6 +470,13 @@ document.addEventListener('click', async (event) => {
 document.addEventListener('change', async (event) => {
   const { target } = event;
   if (target.closest('#edit-form')) return changeEditor(event, state);
+  if (target.form?.id === 'ippure-exit-form') {
+    if (target.name === 'sourceId') return loadIpPureNodes(target.form);
+    target.form.querySelector('[data-tool-result]').hidden = true;
+    target.form.querySelector('.form-error').hidden = true;
+    target.form.querySelector('button[type="submit"]').disabled = !target.value;
+    return;
+  }
   if (target.form?.id === 'node-address-form' && ['sourceId', 'resolver'].includes(target.name)) {
     target.form.querySelector('[data-tool-result]').hidden = true;
     target.form.querySelector('.form-error').hidden = true;
@@ -520,6 +574,34 @@ const tools = {
       for (const control of controls) control.disabled = false;
     }
   },
+  async 'ippure-exit-form'(form) {
+    const { sourceId, nodeIndex } = form.elements;
+    const body = {
+      sourceId: sourceId.value,
+      nodeIndex: Number(nodeIndex.value),
+      version: form.dataset.nodeVersion || null,
+    };
+    const progress = form.querySelector('.address-query-progress');
+    form.querySelector('[data-tool-result]').hidden = true;
+    sourceId.disabled = true;
+    nodeIndex.disabled = true;
+    progress.textContent = '正在通过所选节点查询出口 IP…';
+    progress.hidden = false;
+    try {
+      const result = await request('/api/advanced/ippure-exit', { method: 'POST', body });
+      showResult(form, features.ipPureResults(result));
+    } catch (error) {
+      if (error.status === 409) {
+        nodeIndex.replaceChildren(new Option('请重新加载节点', ''));
+        form.querySelector('[data-ippure-retry]').hidden = false;
+      }
+      throw error;
+    } finally {
+      progress.hidden = true;
+      sourceId.disabled = false;
+      nodeIndex.disabled = nodeIndex.options.length === 1;
+    }
+  },
   async 'lookup-form'(form) {
     const body = Object.fromEntries(new FormData(form));
     const result = await request('/api/advanced/lookup', { method: 'POST', body });
@@ -603,7 +685,7 @@ document.addEventListener('submit', async (event) => {
       notify(error.message, 'error');
     }
   } finally {
-    button.disabled = false;
+    button.disabled = form.id === 'ippure-exit-form' && !form.elements.nodeIndex.value;
   }
 });
 

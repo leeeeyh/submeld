@@ -263,12 +263,55 @@ export function nodeAddressResults(result) {
   </div>`;
 }
 
+function ipPurePanel(sources, available) {
+  return `<section class="panel">
+    <div class="panel-header"><div><h2>IPPure 出口 IP 检测</h2><p>每次通过一个选定节点访问 IPPure。IPPure 会看到这次连接的出口地址。</p></div></div>
+    <form id="ippure-exit-form" class="panel-form">
+      <div class="address-query-controls">
+        <label>选择订阅<select name="sourceId" required${available && sources.length ? '' : ' disabled'}>
+          ${sources.map(({ id, name }) => `<option value="${escape(id)}">${escape(name)}</option>`).join('') || '<option value="">暂无已刷新的订阅</option>'}
+        </select></label>
+        <label>选择节点<select name="nodeIndex" required disabled><option value="">请选择节点</option></select></label>
+        <button type="submit" class="button primary" disabled>${icon('magnifying-glass')} 查询出口 IP</button>
+      </div>
+      ${available ? '' : '<small>服务端需配置本地 Mihomo 引擎，才能使用出口检测。</small>'}
+      <p class="address-query-progress" role="status" hidden></p>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="actions" data-ippure-retry hidden>${action('重新加载节点', 'arrow-clockwise', 'reload-ippure-nodes')}</div>
+      <div data-tool-result hidden></div>
+    </form>
+  </section>`;
+}
+
+export function ipPureResults(result) {
+  const location = [result.country || result.countryCode, result.region, result.city].filter(
+    Boolean,
+  );
+  const network = [
+    result.asn == null ? null : `AS${String(result.asn).replace(/^AS/i, '')}`,
+    result.asOrganization,
+  ].filter(Boolean);
+  const booleanLabel = (value) => (value == null ? null : value ? '是' : '否');
+  const details = [
+    ['归属地', [...new Set(location)].join(' · ')],
+    ['ASN', network.join(' · ')],
+    ['风险评分', result.fraudScore],
+    ['住宅网络', booleanLabel(result.isResidential)],
+    ['广播 IP', booleanLabel(result.isBroadcast)],
+  ];
+  return `<div class="feature-result ippure-readout">
+    <div><small>${escape([result.name, result.type].filter(Boolean).join(' · '))}</small><strong><code>${escape(result.ip)}</code></strong></div>
+    <dl>${details.map(([label, value]) => `<div><dt>${label}</dt><dd>${escape(value === '' || value == null ? '—' : value)}</dd></div>`).join('')}</dl>
+  </div>`;
+}
+
 export function advancedPage(state) {
   const capabilities = state.advanced;
   const sources = state.sources.filter(({ count }) => count);
   return `${heading('进阶工具', '重用节点处理步骤，按需验证节点连通性、查询地区和发送通知。')}
   <div class="feature-stack">
     ${addressLookupPanel(sources)}
+    ${ipPurePanel(sources, capabilities.ipPure)}
     <section class="panel"><div class="panel-header"><div><h2>处理模块</h2><p>在订阅和导出配置中引用同一组处理步骤</p></div>${action('新建模块', 'plus', 'new-module', '', 'primary')}</div>
       ${
         state.modules.length

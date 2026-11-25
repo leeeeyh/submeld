@@ -47,7 +47,7 @@ export function createApp(options = {}) {
   const store = openStore(dataPath);
   const auth = sessions(password, publicUrl?.protocol === 'https:');
   const compatibility = compatibilityService(compatibilityUrl, { token: compatibilityToken });
-  const advanced = advancedService({ store, compatibility, ...advancedOptions });
+  const advanced = advancedService({ store, compatibility, mihomoBinary, ...advancedOptions });
   store.observe(advanced.notify);
   const profiles = profileService({ store, compatibility, advanced, validateClash });
   const subscriptions = subscriptionService({

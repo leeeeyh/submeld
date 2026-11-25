@@ -914,6 +914,23 @@ details summary {
 .address-query-summary {
   margin-bottom: 9px;
 }
+.ippure-readout strong {
+  display: block;
+  font-size: 18px;
+}
+.ippure-readout dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  gap: 10px;
+  margin: 8px 0 0;
+}
+.ippure-readout dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.ippure-readout dd {
+  margin: 0;
+}
 .address-table-wrap {
   max-height: min(33rem, 60vh);
   border: 1px solid var(--line);
