@@ -132,3 +132,122 @@ test('IPPure HTTP endpoints select a cached node and need no HTTP-META service',
   assert.equal(state.advanced.ipPure, true);
   assert.equal(state.advanced.httpMeta, false);
 });
+
+test('per-row IPPure is authenticated and shares the manual rate limit without automatic lookups', async (t) => {
+  let qualityCalls = 0;
+  let batchCalls = 0;
+  const password = 'test-administrator';
+  const app = createApp({
+    password,
+    dataPath: ':memory:',
+    schedule: false,
+    exitProbe: async () => {
+      batchCalls += 1;
+      return { ip: '192.0.2.9', latencyMs: 20 };
+    },
+    advancedOptions: {
+      ipPureProbe: async (selected) => {
+        qualityCalls += 1;
+        assert.equal(selected.password, node.password);
+        return {
+          ip: '2001:db8::1',
+          asn: 64501,
+          asOrganization: 'Example Company',
+          fraudScore: 43,
+          isResidential: false,
+          isBroadcast: false,
+          userAgent: 'excluded',
+        };
+      },
+    },
+  });
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  t.after(() => new Promise((resolve) => app.close(resolve)));
+  const base = `http://127.0.0.1:${app.address().port}`;
+  const statusPath = '/api/advanced/node-status';
+  const post = (path, body, headers = {}) =>
+    fetch(base + path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    });
+  const login = await post('/api/session', { password });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const auth = { cookie };
+  const { id } = await (
+    await post('/api/sources', { name: 'Fixture', content: JSON.stringify([node]) }, auth)
+  ).json();
+  const getStatus = () => fetch(base + statusPath, { headers: auth }).then((res) => res.json());
+  async function waitForStatus(predicate) {
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      const view = await getStatus();
+      if (predicate(view)) return view;
+      await new Promise((resolve) => setTimeout(resolve, 12));
+    }
+    assert.fail('Node status was not ready');
+  }
+  const listing = await waitForStatus((view) => view.rows.length === 1);
+  const { id: nodeId } = listing.rows[0];
+  assert.equal(listing.ipPureAvailable, true);
+  assert.doesNotMatch(JSON.stringify(listing), /private-fixture|fraudScore/);
+  assert.equal(qualityCalls, 0);
+
+  assert.equal((await post(statusPath, {}, auth)).status, 202);
+  await waitForStatus((view) => view.job?.status === 'completed');
+  assert.equal(batchCalls, 1);
+  assert.equal(qualityCalls, 0);
+  const endpoint = statusPath + '/ippure';
+  assert.equal((await post(endpoint, { nodeId })).status, 401);
+  assert.equal(
+    (await post(endpoint, { nodeId }, { ...auth, origin: 'https://another.example' })).status,
+    403,
+  );
+  assert.equal((await post(endpoint, { nodeId: 'A'.repeat(43) }, auth)).status, 409);
+  assert.equal(qualityCalls, 0);
+
+  const response = await post(endpoint, { nodeId, node: { server: 'ignore.example' } }, auth);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.id, nodeId);
+  assert.equal(result.ip, '2001:db8::1');
+  assert.equal(result.fraudScore, null);
+  assert.equal(result.isResidential, false);
+  assert.equal(result.isBroadcast, false);
+  assert.equal(result.asOrganization, 'Example Company');
+  assert.ok(Number.isFinite(Date.parse(result.checkedAt)));
+  assert.doesNotMatch(JSON.stringify(result), /private-fixture|excluded|ignore\.example/);
+  assert.equal(qualityCalls, 1);
+
+  const manual = await fetch(base + '/api/advanced/ippure-nodes/' + id, { headers: auth }).then(
+    (res) => res.json(),
+  );
+  const throttled = await post(
+    '/api/advanced/ippure-exit',
+    { sourceId: id, nodeIndex: 0, version: manual.version },
+    auth,
+  );
+  assert.equal(throttled.status, 429);
+  assert.equal(qualityCalls, 1);
+  assert.doesNotMatch(JSON.stringify(await getStatus()), /fraudScore|Example Company/);
+});
+
+test('IPPure probe failures expose only a generic message and still enforce cooldown', async (t) => {
+  const store = openStore(':memory:');
+  t.after(() => store.close());
+  let time = 4000;
+  const service = ippureService({
+    store,
+    now: () => time,
+    async probe() {
+      throw new AppError('socks5://name:private-fixture@example.com:99', 502);
+    },
+  });
+  await assert.rejects(service.checkNode(node), {
+    message: '所选节点无法连接 IPPure 或未返回有效结果',
+    status: 502,
+  });
+  time += 1000;
+  await assert.rejects(service.checkNode(node), { status: 429 });
+});

@@ -55,6 +55,7 @@ export function createApp(options = {}) {
     store,
     probe: exitProbe,
     locate: advanced.lookupExitLocation,
+    checkQuality: advanced.checkIppureNode,
   });
   store.observe(advanced.notify);
   const profiles = profileService({ store, compatibility, advanced, validateClash });

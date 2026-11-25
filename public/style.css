@@ -1075,6 +1075,25 @@ details summary {
   display: block;
   margin-top: 3px;
 }
+.node-ippure-control {
+  margin-top: 6px;
+}
+.node-ippure-button {
+  min-height: 26px;
+  padding: 2px 7px;
+  font-size: 12px;
+}
+.node-ippure-button[aria-disabled='true'] {
+  cursor: not-allowed;
+  color: var(--muted);
+  background: var(--soft);
+}
+.node-ippure-readout {
+  margin-top: 5px;
+}
+.node-ippure-warning {
+  color: var(--warning);
+}
 .node-status-table tbody tr:last-child td {
   border-bottom: 0;
 }

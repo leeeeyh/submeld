@@ -253,3 +253,50 @@ test('cancelling during optional location lookup lets the job stop without waiti
   assert.equal(service.view().rows[0].status, 'cancelled');
   assert.equal(service.start().job.status, 'running');
 });
+
+test('manual IP quality can be available without batch and uses only current enabled rows', async (t) => {
+  let called = 0;
+  const { store, service, source } = driver(t, {
+    async checkQuality(proxy) {
+      called += 1;
+      assert.equal(proxy.password, 'test-password-1');
+      return { ip: '203.0.113.42', fraudScore: 0, isResidential: false, isBroadcast: false };
+    },
+  });
+  const record = source('Fixture', [node(1), node(2, { type: 'direct' })]);
+  const view = service.view();
+  assert.equal(view.available, false);
+  assert.equal(view.ipPureAvailable, true);
+  const [valid, unsupported] = view.rows;
+  assert.equal(called, 0);
+  await assert.rejects(service.checkIppure({ nodeId: 'raw-node-url' }), { status: 400 });
+  await assert.rejects(service.checkIppure({ nodeId: unsupported.id }), { status: 422 });
+  assert.equal(called, 0);
+  assert.deepEqual(await service.checkIppure({ nodeId: valid.id }), {
+    id: valid.id,
+    ip: '203.0.113.42',
+    fraudScore: 0,
+    isResidential: false,
+    isBroadcast: false,
+  });
+  assert.deepEqual(service.view(), view);
+  store.edit('source', store.get('source', record.id), { name: 'Fixture', enabled: false });
+  await assert.rejects(service.checkIppure({ nodeId: valid.id }), { status: 409 });
+  assert.equal(called, 1);
+});
+
+test('manual IP quality discards a result if the row changes while it is being checked', async (t) => {
+  const pending = deferred();
+  const { store, service, source } = driver(t, {
+    async checkQuality() {
+      return pending.promise;
+    },
+  });
+  const record = source('Fixture', [node(1)]);
+  const { id: nodeId } = service.view().rows[0];
+  const result = service.checkIppure({ nodeId });
+  store.saveSnapshot('source', record, { nodes: [node(1, { password: 'changed' })] });
+  pending.resolve({ ip: '203.0.113.42', fraudScore: 0 });
+  await assert.rejects(result, { status: 409 });
+  assert.equal(service.view().rows[0].status, 'unchecked');
+});

@@ -91,6 +91,8 @@ export async function workspaceTool(request, response, parts, services) {
       return json(response, nodeStatus.start(await jsonBody(request)), 202);
     if (id === 'node-status' && action === 'cancel')
       return json(response, nodeStatus.cancel(await jsonBody(request)));
+    if (id === 'node-status' && action === 'ippure')
+      return json(response, await nodeStatus.checkIppure(await jsonBody(request, 4096)));
     if (id === 'webhook') return json(response, await advanced.testWebhook());
     if (id === 'node-test')
       return json(response, await advanced.testNodes(await jsonBody(request)));

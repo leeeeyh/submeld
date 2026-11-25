@@ -2,6 +2,7 @@ import { request } from './api.js';
 import { emptyState, escape, heading, icon, status, timestamp } from './views.js';
 
 const PAGE_SIZE = 100;
+const IPPURE_RESULT_LIFETIME_MS = 15 * 60 * 1000;
 const ROW_STATES = {
   unchecked: ['未检测', 'neutral'],
   queued: ['等待检测', 'neutral'],
@@ -32,9 +33,11 @@ export function nodeStatusPage() {
           <button type="button" class="button" data-node-action="cancel" hidden>${icon('stop')} 停止检测</button>
         </div>
         <small data-node-hint>检测时，ipify 会看到探测请求的出口地址。归属地和坐标为估算值。</small>
+        <small data-node-quality-hint hidden>单独查询时，IPPure 会看到该次连接的出口地址。风险评分越低越好。</small>
         <p class="form-error" data-node-error role="alert" hidden></p>
       </div>
       <div data-node-job></div>
+      <p class="sr-only" data-node-quality-announcement role="status"></p>
       <div data-node-results><div class="node-status-loading" role="status">正在读取已缓存的节点…</div></div>
     </section>`;
 }
@@ -75,7 +78,54 @@ function describeJob(job) {
   </section>`;
 }
 
-function rowMarkup(row, selected) {
+function canonicalIp(ip) {
+  if (!ip?.includes(':')) return ip;
+  try {
+    return new URL(`http://[${ip}]`).hostname;
+  } catch {
+    return ip;
+  }
+}
+
+function qualityReadout(row, result) {
+  const differentExit = Boolean(row.exitIp && canonicalIp(row.exitIp) !== canonicalIp(result.ip));
+  const score = Number.isFinite(result.fraudScore)
+    ? `风险分 ${result.fraudScore} / 100`
+    : result.ip.includes(':')
+      ? 'IPv6 暂无评分'
+      : '暂无评分';
+  const residential =
+    result.isResidential === true ? '是' : result.isResidential === false ? '否' : '未知';
+  const origin =
+    result.isBroadcast === true
+      ? '广播 IP'
+      : result.isBroadcast === false
+        ? '原生 IP'
+        : '归属类型未知';
+  return `<div class="node-ippure-readout">
+    <small>IPPure 出口 <code>${escape(result.ip)}</code></small>
+    ${differentExit ? '<small class="node-ippure-warning">与批量检测的出口不同</small>' : ''}
+    <small><strong>${escape(score)}</strong></small>
+    <small>家宽 ${residential} · ${origin}</small>
+    ${result.checkedAt ? `<small><time datetime="${escape(result.checkedAt)}">${escape(timestamp(result.checkedAt))}</time></small>` : ''}
+  </div>`;
+}
+
+function qualityControl(row, { available, pending, entries }) {
+  if (!available || !row.supported) return '';
+  const entry = entries.get(row.id);
+  const querying = pending === row.id;
+  return `<div class="node-ippure-control">
+    <button type="button" class="button compact node-ippure-button" data-node-action="ippure" data-node-id="${escape(row.id)}"
+      aria-label="${querying ? '正在查询纯净度' : '查纯净度'} ${escape(row.name)}"${pending ? ' aria-disabled="true"' : ''}>
+      ${querying ? '查询中…' : '查纯净度'}
+    </button>
+    ${entry?.error ? `<small class="node-ippure-warning">${escape(entry.error)}</small>` : ''}
+    ${entry?.result ? qualityReadout(row, entry.result) : ''}
+  </div>`;
+}
+
+function rowMarkup(row, selected, quality) {
   const state = ROW_STATES[row.status] || ROW_STATES.unchecked;
   return `<tr role="row">
     <td role="cell" class="node-status-checkbox"><input type="checkbox" value="${escape(row.id)}" data-node-row aria-label="选择 ${escape(row.name)}"${selected.has(row.id) ? ' checked' : ''}${row.supported ? '' : ' disabled'}></td>
@@ -83,14 +133,14 @@ function rowMarkup(row, selected) {
     <td role="cell" data-label="入口"><code>${escape(endpoint(row))}</code></td>
     <td role="cell" data-label="状态">${status(...state)}${row.error ? `<small>${escape(row.error)}</small>` : ''}</td>
     <td role="cell" data-label="延迟">${Number.isFinite(row.latencyMs) ? `${escape(row.latencyMs)} ms` : '—'}</td>
-    <td role="cell" data-label="出口 IP"><code>${escape(row.exitIp || '—')}</code></td>
+    <td role="cell" data-label="出口 IP"><code>${escape(row.exitIp || '—')}</code>${qualityControl(row, quality)}</td>
     <td role="cell" data-label="归属地（估算）">${locationDetails(row)}</td>
     <td role="cell" data-label="ASN">${networkDetails(row)}</td>
     <td role="cell" data-label="最近检测">${row.checkedAt ? `<time datetime="${escape(row.checkedAt)}">${escape(timestamp(row.checkedAt))}</time>` : '—'}</td>
   </tr>`;
 }
 
-function tableMarkup(rows, { selected, page, pageCount, total, filteredCount, hasDbIp }) {
+function tableMarkup(rows, { selected, page, pageCount, total, filteredCount, hasDbIp, quality }) {
   return `<div class="node-status-results-summary">
     <label><input type="checkbox" data-node-select-all>全选本页</label>
     <span>显示 ${escape(filteredCount)} / ${escape(total)} 个节点</span>
@@ -102,9 +152,9 @@ function tableMarkup(rows, { selected, page, pageCount, total, filteredCount, ha
       <thead><tr role="row">
         <th scope="col" class="node-status-checkbox"><span class="sr-only">选择节点</span></th>
         <th scope="col">节点 / 协议</th><th scope="col">入口</th><th scope="col">状态</th><th scope="col">延迟</th>
-        <th scope="col">出口 IP</th><th scope="col">归属地（估算）</th><th scope="col">ASN</th><th scope="col">最近检测</th>
+        <th scope="col">${quality.available ? '出口 IP / IPPure' : '出口 IP'}</th><th scope="col">归属地（估算）</th><th scope="col">ASN</th><th scope="col">最近检测</th>
       </tr></thead>
-      <tbody>${rows.map((row) => rowMarkup(row, selected)).join('')}</tbody>
+      <tbody>${rows.map((row) => rowMarkup(row, selected, quality)).join('')}</tbody>
     </table>
   </div>
   ${
@@ -158,16 +208,20 @@ export function mountNodeStatus(container) {
   const start = container.querySelector('[data-node-action="start"]');
   const cancel = container.querySelector('[data-node-action="cancel"]');
   const hint = container.querySelector('[data-node-hint]');
+  const qualityHint = container.querySelector('[data-node-quality-hint]');
+  const qualityAnnouncement = container.querySelector('[data-node-quality-announcement]');
   const error = container.querySelector('[data-node-error]');
   const jobView = container.querySelector('[data-node-job]');
   const results = container.querySelector('[data-node-results]');
   const selected = new Set();
+  const qualityEntries = new Map();
   let data;
   let page = 0;
   let visible = [];
   let timer;
   let requestVersion = 0;
   let pending = false;
+  let qualityPending = null;
   let readError = '';
   let actionError = '';
   const active = () => container.isConnected && location.hash === '#node-status';
@@ -180,6 +234,10 @@ export function mountNodeStatus(container) {
 
   function renderRows() {
     if (!data) return;
+    const now = Date.now();
+    for (const [id, entry] of qualityEntries) {
+      if (entry.expiresAt <= now) qualityEntries.delete(id);
+    }
     const words = search.value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
     const filtered = data.rows.filter(
       (row) =>
@@ -196,6 +254,10 @@ export function mountNodeStatus(container) {
     const rowId =
       results.contains(focused) && focused.matches('[data-node-row]') ? focused.value : null;
     const allFocused = results.contains(focused) && focused.matches('[data-node-select-all]');
+    const qualityId =
+      results.contains(focused) && focused.matches('[data-node-action="ippure"]')
+        ? focused.dataset.nodeId
+        : null;
     results.innerHTML = filtered.length
       ? tableMarkup(visible, {
           selected,
@@ -204,6 +266,11 @@ export function mountNodeStatus(container) {
           total: data.rows.length,
           filteredCount: filtered.length,
           hasDbIp: visible.some(({ locationProvider }) => locationProvider === 'db-ip'),
+          quality: {
+            available: data.ipPureAvailable,
+            pending: qualityPending,
+            entries: qualityEntries,
+          },
         })
       : emptyState(
           'pulse',
@@ -220,6 +287,10 @@ export function mountNodeStatus(container) {
       all.indeterminate = !all.checked && eligible.some(({ id }) => selected.has(id));
     }
     if (allFocused) all?.focus({ preventScroll: true });
+    else if (qualityId != null)
+      results
+        .querySelector(`[data-node-action="ippure"][data-node-id="${CSS.escape(qualityId)}"]`)
+        ?.focus({ preventScroll: true });
     else if (rowId != null)
       results
         .querySelector(`[data-node-row][value="${CSS.escape(rowId)}"]`)
@@ -239,6 +310,7 @@ export function mountNodeStatus(container) {
       !data || data.available
         ? '检测时，ipify 会看到探测请求的出口地址。归属地和坐标只提供大致位置。'
         : '配置本地 Mihomo 引擎后可检测出口，已缓存的节点仍可查看。';
+    qualityHint.hidden = !data?.ipPureAvailable;
     jobView.innerHTML = describeJob(job);
   }
 
@@ -305,6 +377,38 @@ export function mountNodeStatus(container) {
     }
   }
 
+  async function queryQuality(nodeId) {
+    const row = data?.rows.find(({ id, supported }) => id === nodeId && supported);
+    if (!row || qualityPending || !data.ipPureAvailable) return;
+    qualityPending = nodeId;
+    qualityEntries.delete(nodeId);
+    qualityAnnouncement.textContent = `正在查询 ${row.name} 的 IPPure 结果`;
+    renderRows();
+    try {
+      const result = await request('/api/advanced/node-status/ippure', {
+        method: 'POST',
+        body: { nodeId },
+      });
+      if (active()) {
+        qualityEntries.set(nodeId, { result, expiresAt: Date.now() + IPPURE_RESULT_LIFETIME_MS });
+        qualityAnnouncement.textContent = `${row.name} 的 IPPure 查询已完成`;
+      }
+    } catch (failure) {
+      if (active()) {
+        const message =
+          failure.status === 429 ? 'IPPure 查询频率受限，请稍后重试。' : failure.message;
+        qualityEntries.set(nodeId, {
+          error: message,
+          expiresAt: Date.now() + IPPURE_RESULT_LIFETIME_MS,
+        });
+        qualityAnnouncement.textContent = `${row.name}，${message}`;
+      }
+    } finally {
+      qualityPending = null;
+      if (active()) renderRows();
+    }
+  }
+
   container.addEventListener('input', (event) => {
     if (event.target !== search) return;
     page = 0;
@@ -341,8 +445,12 @@ export function mountNodeStatus(container) {
 
   container.addEventListener('click', (event) => {
     const control = event.target.closest('[data-node-action]');
-    if (!control || control.disabled) return;
+    if (!control || control.disabled || control.getAttribute('aria-disabled') === 'true') return;
     const { nodeAction } = control.dataset;
+    if (nodeAction === 'ippure') {
+      void queryQuality(control.dataset.nodeId);
+      return;
+    }
     if (nodeAction === 'start' || nodeAction === 'cancel') {
       void run(nodeAction);
       return;

@@ -458,6 +458,7 @@ export function advancedService({
     lookupNodeAddresses,
     listIppureNodes: ipPure.list,
     checkIppureExit: ipPure.check,
+    checkIppureNode: ipPure.enabled ? ipPure.checkNode : undefined,
     notify,
     testWebhook: () => sendNotice({ kind: 'test', status: 'ok', at: new Date().toISOString() }),
     modules: () =>

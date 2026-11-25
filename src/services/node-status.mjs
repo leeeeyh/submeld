@@ -9,6 +9,7 @@ const NODE_TIMEOUT_MS = 30_000;
 const RESULT_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const LABEL_LIMIT = 300;
 const UNKNOWN_SOURCE = '找不到可检测的订阅来源';
+const NODE_ID = /^[A-Za-z0-9_-]{43}(?:-[1-9]\d{0,7})?$/;
 const EMPTY_RESULT = Object.freeze({
   checkedAt: null,
   exitIp: null,
@@ -104,7 +105,7 @@ function waitForLocation(pending, signal) {
   });
 }
 
-export function nodeStatusService({ store, probe, locate, now = Date.now }) {
+export function nodeStatusService({ store, probe, locate, checkQuality, now = Date.now }) {
   const secret = randomBytes(32);
   const results = new Map();
   let active = null;
@@ -177,6 +178,7 @@ export function nodeStatusService({ store, probe, locate, now = Date.now }) {
     prune(data.rows);
     return {
       available: !stopped && typeof probe === 'function',
+      ipPureAvailable: !stopped && typeof checkQuality === 'function',
       sources: data.sources,
       job: latest && { ...latest },
       rows: scopedRows(data, sourceId).map(({ info }) => ({
@@ -188,6 +190,21 @@ export function nodeStatusService({ store, probe, locate, now = Date.now }) {
         }),
       })),
     };
+  }
+
+  async function checkIppure({ nodeId } = {}) {
+    if (stopped || typeof checkQuality !== 'function') {
+      throw new AppError('请配置 Mihomo 程序以检测 IPPure', 503);
+    }
+    if (typeof nodeId !== 'string' || !NODE_ID.test(nodeId)) {
+      throw new AppError('请选择一个节点');
+    }
+    const row = index().rows.get(nodeId);
+    if (!row) throw new AppError('节点已变化，请刷新节点列表', 409);
+    if (!row.info.supported) throw new AppError('此节点没有可独立测试的代理入口', 422);
+    const result = await checkQuality(row.node);
+    if (!index().rows.has(nodeId)) throw new AppError('节点已变化，请刷新节点列表', 409);
+    return { id: nodeId, ...result };
   }
 
   function finish(job, status) {
@@ -331,5 +348,5 @@ export function nodeStatusService({ store, probe, locate, now = Date.now }) {
     results.clear();
   }
 
-  return { view, start, cancel, stop };
+  return { view, start, cancel, checkIppure, stop };
 }
