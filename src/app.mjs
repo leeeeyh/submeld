@@ -129,13 +129,7 @@ export function createApp(options = {}) {
     );
     try {
       const url = new URL(request.url, 'http://submeld.local');
-      if (!password && !LOCAL_HOSTS.has(new URL(`http://${request.headers.host}`).hostname)) {
-        throw new AppError('请为公开访问设置 SUBMELD_PASSWORD', 403);
-      }
       const parts = url.pathname.split('/').filter(Boolean);
-      if (url.pathname === '/healthz' && request.method === 'GET')
-        return json(response, { ok: true });
-      if (parts[0] === 'api') return await api(request, response, parts);
       if (parts[0] === 'share' && ['GET', 'HEAD'].includes(request.method)) {
         const opts = { method: request.method, userAgent: request.headers['user-agent'] };
         const output = TOKEN.test(parts[1] ?? '')
@@ -161,6 +155,12 @@ export function createApp(options = {}) {
         if (!record) throw new AppError('此分享链接已失效', 404);
         return artifact(response, await service.render(record), request.method);
       }
+      if (!password && !LOCAL_HOSTS.has(new URL(`http://${request.headers.host}`).hostname)) {
+        throw new AppError('请为公开访问设置 SUBMELD_PASSWORD', 403);
+      }
+      if (url.pathname === '/healthz' && request.method === 'GET')
+        return json(response, { ok: true });
+      if (parts[0] === 'api') return await api(request, response, parts);
       if (await serveStatic(url.pathname, request, response)) return;
       throw new AppError('页面不存在', 404);
     } catch (error) {

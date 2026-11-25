@@ -67,6 +67,8 @@ SUBMELD_PASSWORD=replace-with-a-long-random-password
 
 `SUBMELD_ADMIN_URL` 使用实际打开管理页面的地址，包含本地转发端口。登录 Cookie 和请求来源校验使用该地址，复制分享链接使用 `SUBMELD_PUBLIC_URL`。
 
+管理端口仅监听回环地址、通过 SSH 隧道访问时，可将 `SUBMELD_PASSWORD` 留空以直接进入工作区。分享 URL 可直接供客户端下载，下载入口仅接受对应路径的 GET 和 HEAD。管理页面、API 和写操作在公开下载入口返回 404。
+
 ```sh
 ssh -NT -o ExitOnForwardFailure=yes \
   -L 127.0.0.1:18787:127.0.0.1:8787 user@your-vps
