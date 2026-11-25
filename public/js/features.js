@@ -135,18 +135,20 @@ export function sharesPage(state) {
           .map(
             (item) => `<div class="listing-row">
     <span class="source-icon">${icon('link-simple')}</span>
-    <div class="listing-label"><strong>${escape(item.name)}</strong><small>${ITEM_LABELS[item.kind]} · 已下载 ${item.usedCount} 次${item.maxUses ? ` / ${item.maxUses}` : ''}${item.expiresAt ? ` · 到期 ${timestamp(item.expiresAt)}` : ''}${item.ageRecipients ? ' · age 加密' : ''}</small></div>
+    <div class="listing-label"><strong>${escape(item.name)}</strong><small>${
+      item.platform === 'qx'
+        ? 'Quantumult X · 仅节点'
+        : item.platform === 'clash'
+          ? `Clash / Mihomo · ${item.includeConfig === false ? '仅节点' : '完整配置'}`
+          : ITEM_LABELS[item.kind]
+    } · 已下载 ${item.usedCount} 次${item.maxUses ? ` / ${item.maxUses}` : ''}${item.expiresAt ? ` · 到期 ${timestamp(item.expiresAt)}` : ''}${item.ageRecipients ? ' · age 加密' : ''}</small></div>
     <div class="actions">${status(item.available ? '可访问' : '已停用或不可用', item.available ? 'positive' : 'neutral')}
     ${action('复制链接', 'copy', 'copy-share', item.id, '', !item.available)}${item.legacyPath ? action('复制旧地址', 'copy', 'copy-legacy-share', item.id, '', !item.available) : ''}
     ${action(item.enabled ? '停用' : '启用', 'power', 'toggle-share', item.id)}${action('编辑', 'pencil-simple', 'edit-share', item.id)}</div>
   </div>`,
           )
           .join('')}</div>`
-      : emptyState(
-          'link-simple',
-          '还没有设备链接',
-          '选择一个已发布配置或文件，再给设备生成自己的链接。',
-        )
+      : emptyState('link-simple', '还没有设备链接', '为设备创建默认订阅或文件的分享链接。')
   }</section>`;
 }
 

@@ -20,6 +20,8 @@ const MAX_SAMPLES = 288;
 const MAX_TAGS = 24;
 const TAG_LIMIT = 40;
 const MEDIA_REGION_LIMIT = 50;
+const LOCATION_LABEL_LIMIT = 300;
+
 export function parseNodeMultiplier(value) {
   if (typeof value !== 'string') return null;
   const name = value.normalize('NFKC');
@@ -86,6 +88,35 @@ function validAddress(value) {
 
 function country(value) {
   return typeof value === 'string' && /^[a-z]{2}$/i.test(value) ? value.toUpperCase() : null;
+}
+
+function locationFields(value) {
+  const locationLabel = (field) => visibleText(field)?.slice(0, LOCATION_LABEL_LIMIT) ?? null;
+  return {
+    countryCode: country(value?.countryCode),
+    country: locationLabel(value?.country),
+    region: locationLabel(value?.region),
+    city: locationLabel(value?.city),
+  };
+}
+
+function hasGeography({ countryCode, country, region, city }) {
+  return Boolean(countryCode || country || region || city);
+}
+
+function timestamp(value) {
+  const time = typeof value === 'string' ? Date.parse(value) : NaN;
+  return Number.isFinite(time) ? new Date(time).toISOString() : null;
+}
+
+function observedLocation(exit) {
+  const ip = validAddress(exit?.address);
+  if (!ip) return null;
+  return {
+    ip,
+    ...locationFields(exit.location ?? exit),
+    checkedAt: timestamp(exit.location?.checkedAt),
+  };
 }
 
 function recentSamples(snapshot, time) {
@@ -157,6 +188,8 @@ export function nodeAttributesService({ store, now = Date.now }) {
     const key = secret(false);
     const snapshot = (key && optional(fingerprint(sourceId, node, key))?.snapshot) ?? {};
     const time = now();
+    const samples = recentSamples(snapshot, time);
+    const latest = samples.at(-1);
     const media = Object.fromEntries(
       MEDIA_SERVICES.map((service) => {
         const current = snapshot.media?.[service];
@@ -173,8 +206,10 @@ export function nodeAttributesService({ store, now = Date.now }) {
       multiplier: parseNodeMultiplier(node.name),
       tags: snapshot.tags ?? [],
       media,
-      stability: stability(recentSamples(snapshot, time)),
+      status: latest ? (latest.ok ? 'success' : 'failed') : null,
+      stability: stability(samples),
       countryCode: snapshot.exit?.countryCode ?? null,
+      exitLocation: observedLocation(snapshot.exit),
     };
   }
 
@@ -191,12 +226,21 @@ export function nodeAttributesService({ store, now = Date.now }) {
         let exit = snapshot.exit;
         const address = result.ok && validAddress(result.exitIp);
         if (address) {
-          const changed = Boolean(exit?.address && address !== exit.address);
+          const changed = Boolean(exit?.address && address !== validAddress(exit.address));
+          const observed = locationFields(result);
+          const previousLocation = exit?.location ?? locationFields(exit);
+          const location =
+            !changed && !hasGeography(observed) && hasGeography(previousLocation)
+              ? previousLocation
+              : {
+                  ...observed,
+                  checkedAt: timestamp(result.checkedAt) ?? new Date(time).toISOString(),
+                };
           exit = {
             address,
             generation: (exit?.generation ?? 0) + Number(changed),
-            countryCode:
-              country(result.countryCode) ?? (!changed ? (exit?.countryCode ?? null) : null),
+            countryCode: observed.countryCode ?? (!changed ? (exit?.countryCode ?? null) : null),
+            location,
           };
         }
         const latencyMs =

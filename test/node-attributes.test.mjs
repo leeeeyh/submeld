@@ -58,8 +58,12 @@ test('tags and observations use durable connection identity across renames and d
     attributes.recordSample('source-a', PROFILE, {
       ok: true,
       latencyMs: 18,
-      exitIp: '203.0.113.23',
+      exitIp: '::ffff:203.0.113.23',
       countryCode: 'de',
+      country: 'Germany',
+      region: 'Hesse',
+      city: 'Frankfurt am Main',
+      checkedAt: '2026-11-25T06:35:00Z',
     });
     attributes.recordMedia('source-a', PROFILE, {
       netflix: { status: 'reachable', detail: 'TLS 成功' },
@@ -79,6 +83,14 @@ test('tags and observations use durable connection identity across renames and d
     assert.equal(annotation.multiplier, 2);
     assert.deepEqual(annotation.tags, ['手动', '备用']);
     assert.equal(annotation.countryCode, 'DE');
+    assert.deepEqual(annotation.exitLocation, {
+      ip: '203.0.113.23',
+      countryCode: 'DE',
+      country: 'Germany',
+      region: 'Hesse',
+      city: 'Frankfurt am Main',
+      checkedAt: '2026-11-25T06:35:00.000Z',
+    });
     assert.equal(annotation.media.netflix.probe.status, 'reachable');
     assert.equal(annotation.media.netflix.probe.stale, false);
     assert.deepEqual(attributes.describe('source-b', renamed).tags, []);
@@ -89,6 +101,76 @@ test('tags and observations use durable connection identity across renames and d
   } finally {
     reopened.close();
   }
+});
+
+test('exit location retains its measurement through failures and drops old geography on a change', (t) => {
+  const { attributes, advance } = setup(t);
+  const describe = () => attributes.describe('source', PROFILE);
+  const record = (result) => attributes.recordSample('source', PROFILE, result);
+  assert.equal(describe().exitLocation, null);
+  record({
+    ok: true,
+    exitIp: '2001:0db8:0:0:0:0:0:23',
+    countryCode: 'DE',
+    country: ' Germany ',
+    region: 'Hesse',
+    city: 'Frankfurt am Main',
+  });
+  const first = describe().exitLocation;
+  assert.deepEqual(first, {
+    ip: '2001:db8::23',
+    countryCode: 'DE',
+    country: 'Germany',
+    region: 'Hesse',
+    city: 'Frankfurt am Main',
+    checkedAt: new Date(12_000).toISOString(),
+  });
+  advance(1000);
+  record({ ok: false, exitIp: '2001:db8::24', city: 'Berlin' });
+  record({ ok: true, exitIp: '2001:db8::23' });
+  assert.deepEqual(describe().exitLocation, first);
+
+  advance(1000);
+  record({ ok: true, exitIp: '2001:db8::23', countryCode: 'DE', city: 'Berlin' });
+  assert.deepEqual(describe().exitLocation, {
+    ip: '2001:db8::23',
+    countryCode: 'DE',
+    country: null,
+    region: null,
+    city: 'Berlin',
+    checkedAt: new Date(14_000).toISOString(),
+  });
+
+  advance(1000);
+  record({ ok: true, exitIp: '2001:db8::24', city: 'https://example.com/location' });
+  assert.equal(describe().countryCode, null);
+  assert.deepEqual(describe().exitLocation, {
+    ip: '2001:db8::24',
+    countryCode: null,
+    country: null,
+    region: null,
+    city: null,
+    checkedAt: new Date(15_000).toISOString(),
+  });
+});
+
+test('existing exit records preserve the saved country and acknowledge an unknown measurement time', (t) => {
+  const { attributes, store } = setup(t);
+  attributes.edit([{ sourceId: 'source', node: PROFILE }], { tags: [] });
+  const record = store.list('node-attributes').find(({ snapshot }) => snapshot);
+  store.saveSnapshot('node-attributes', record, {
+    exit: { address: '203.0.113.23', generation: 0, countryCode: 'DE' },
+  });
+  const annotation = attributes.describe('source', PROFILE);
+  assert.equal(annotation.countryCode, 'DE');
+  assert.deepEqual(annotation.exitLocation, {
+    ip: '203.0.113.23',
+    countryCode: 'DE',
+    country: null,
+    region: null,
+    city: null,
+    checkedAt: null,
+  });
 });
 
 test('stability summarizes the past 24 hours and bounds per-node sample history', (t) => {

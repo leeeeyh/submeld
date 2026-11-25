@@ -2,6 +2,7 @@ import { STREAMING_SERVICES } from './node-tags.js';
 import { escape, icon, routeLabel } from './views.js';
 
 const serviceRoutingDrafts = new WeakMap();
+const FIXED_REGION_PRESET = 'qx-regions';
 
 function selected(current, value) {
   return current === value ? ' selected' : '';
@@ -82,7 +83,19 @@ function moduleChoices(data, state) {
   </div></details>`;
 }
 
-function exceptionRow(item, state) {
+function routingTargets(routing, preset) {
+  return routing.targetsByPreset?.[preset] ?? routing.targets;
+}
+
+function exceptionDestinations(routing, preset, target) {
+  const targets = routingTargets(routing, preset);
+  if (target && !targets.some(([id]) => id === target)) {
+    return options([['', '请选择此预设的线路', true], ...targets], '');
+  }
+  return options(targets, target || targets[0]?.[0]);
+}
+
+function exceptionRow(item, state, preset) {
   return `<div class="exception-row" data-exception>
     <label>域名<input data-domain value="${escape(item.domain)}" placeholder="example.com" spellcheck="false" required></label>
     <label>匹配<select data-match>${options(
@@ -92,29 +105,31 @@ function exceptionRow(item, state) {
       ],
       item.match || 'suffix',
     )}</select></label>
-    <label>走哪条线路<select data-destination>${options(state.routing.targets, item.target || 'proxy')}</select></label>
+    <label>走哪条线路<select data-destination data-route-target="${escape(item.target || '')}" required>${exceptionDestinations(state.routing, preset, item.target)}</select></label>
     <button type="button" class="icon-button" data-exception-action="remove" aria-label="移除规则">${icon('x')}</button>
   </div>`;
 }
 
-function tagGroupFields(group = {}) {
+function tagGroupFields(group = {}, fixedRegions = false) {
   const enabled = Boolean(group.name);
-  return `<details class="field-details"${enabled ? ' open' : ''}><summary>按节点标签建立策略组</summary><div class="fields">
+  const active = enabled && !fixedRegions;
+  const disabled = active ? '' : ' disabled';
+  return `<details class="field-details" data-optional-clash-layout${fixedRegions ? ' hidden' : ''}${enabled ? ' open' : ''}><summary>按节点标签建立策略组</summary><div class="fields">
     <label class="check"><input type="checkbox" name="enableTagGroup"${checked(enabled)}> 启用标签策略组</label>
-    <div class="fields" data-if="tag-group"${enabled ? '' : ' hidden'}>
-      <label>策略组名称<input name="tagGroupName" value="${escape(group.name)}" maxlength="80" placeholder="例如 低倍率日本流媒体"${enabled ? '' : ' disabled'}></label>
+    <div class="fields" data-if="tag-group"${active ? '' : ' hidden'}>
+      <label>策略组名称<input name="tagGroupName" value="${escape(group.name)}" maxlength="80" placeholder="例如 低倍率日本流媒体"${disabled}></label>
       <div class="fields two">
-        <label>最高倍率<input name="tagGroupMultiplier" value="${escape(group.maxMultiplier)}" type="number" min="0" step="any" placeholder="不限"${enabled ? '' : ' disabled'}></label>
-        <label>实测出口地区代码<input name="tagGroupCountry" value="${escape(group.countryCode)}" maxlength="2" placeholder="不限，例如 JP" spellcheck="false"${enabled ? '' : ' disabled'}></label>
+        <label>最高倍率<input name="tagGroupMultiplier" value="${escape(group.maxMultiplier)}" type="number" min="0" step="any" placeholder="不限"${disabled}></label>
+        <label>实测出口地区代码<input name="tagGroupCountry" value="${escape(group.countryCode)}" maxlength="2" placeholder="不限，例如 JP" spellcheck="false"${disabled}></label>
       </div>
       <div class="fields two">
-        <label>已确认播放<select name="tagGroupService"${enabled ? '' : ' disabled'}>${options(
+        <label>已确认播放<select name="tagGroupService"${disabled}>${options(
           [['', '不限'], ...Object.entries(STREAMING_SERVICES)],
           group.service || '',
         )}</select></label>
-        <label>手动标签<input name="tagGroupTag" value="${escape(group.tag)}" maxlength="40" placeholder="不限"${enabled ? '' : ' disabled'}></label>
+        <label>手动标签<input name="tagGroupTag" value="${escape(group.tag)}" maxlength="40" placeholder="不限"${disabled}></label>
       </div>
-      <label class="check"><input type="checkbox" name="tagGroupMedia"${checked(group.useForMedia)}${enabled ? '' : ' disabled'}> 作为流媒体默认线路</label>
+      <label class="check"><input type="checkbox" name="tagGroupMedia"${checked(group.useForMedia)}${disabled}> 作为流媒体默认线路</label>
       <small>填写的条件须同时满足。先预览匹配结果，有匹配节点时才可发布。</small>
     </div>
   </div></details>`;
@@ -122,7 +137,7 @@ function tagGroupFields(group = {}) {
 
 function serviceRoutingFields(routing, preset, values) {
   const services = routing.servicesByPreset?.[preset] ?? routing.services;
-  const targets = [['', '沿用预设'], ...routing.targets];
+  const targets = [['', '沿用预设'], ...routingTargets(routing, preset)];
   return services
     .map(
       ([id, label]) =>
@@ -134,15 +149,18 @@ function serviceRoutingFields(routing, preset, values) {
 function routingFields(data, state) {
   const routing = data.routing ?? {};
   const routes = new Map(Object.entries(routing.services ?? {}));
+  const fixedRegions = data.preset === FIXED_REGION_PRESET;
   return `<details class="field-details"><summary>自定义分流</summary><div class="fields">
     <div class="fields two" data-route-services>${serviceRoutingFields(state.routing, data.preset || 'smart', routes)}</div>
-    <label class="check"><input type="checkbox" name="failover"${checked(routing.failover)}> 加入故障切换组</label>
-    <label class="check"><input type="checkbox" name="limitRegions"${checked(Boolean(routing.regions))}> 限定地区组</label>
-    <div class="choice-list" data-if="region-options"${routing.regions ? '' : ' hidden'}>
-      ${state.routing.regions.map(([key, label]) => `<label class="check"><input type="checkbox" name="regionIds" value="${key}"${checked(routing.regions?.includes(key))}> ${escape(label)}</label>`).join('')}
+    <div class="fields" data-optional-clash-layout${fixedRegions ? ' hidden' : ''}>
+      <label class="check"><input type="checkbox" name="failover"${checked(routing.failover)}> 加入故障切换组</label>
+      <label class="check"><input type="checkbox" name="limitRegions"${checked(Boolean(routing.regions))}> 限定地区组</label>
+      <div class="choice-list" data-if="region-options"${routing.regions ? '' : ' hidden'}>
+        ${state.routing.regions.map(([key, label]) => `<label class="check"><input type="checkbox" name="regionIds" value="${key}"${checked(routing.regions?.includes(key))}> ${escape(label)}</label>`).join('')}
+      </div>
     </div>
     <div><strong>域名例外</strong><small> 按填写顺序匹配，优先于服务默认规则。</small></div>
-    <div data-exceptions>${(routing.exceptions || []).map((item) => exceptionRow(item, state)).join('')}</div>
+    <div data-exceptions>${(routing.exceptions || []).map((item) => exceptionRow(item, state, data.preset || 'smart')).join('')}</div>
     <button type="button" class="button compact" data-exception-action="add">${icon('plus')} 添加域名规则</button>
   </div></details>`;
 }
@@ -161,31 +179,37 @@ function sourceForm(data, state) {
 }
 
 function profileForm(data, state, id) {
-  const target = data.target || 'mihomo';
+  const isDefault = id === 'default';
+  const target = isDefault ? 'mihomo' : data.target || 'mihomo';
   const all = data.sources == null;
+  const fixedRegions = data.preset === FIXED_REGION_PRESET;
   return `<label>配置名称<input name="name" value="${escape(data.name)}" maxlength="100" required></label>
-    <label>输出格式<select name="target"${id === 'default' ? ' disabled' : ''}>${options(
-      state.targets.map(([key, label, extra]) => [
-        key,
-        label,
-        extra && !state.compatibility && target !== key,
-      ]),
-      target,
-    )}</select></label>
+    ${
+      isDefault
+        ? `<input type="hidden" name="target" value="mihomo">`
+        : `<label>输出格式<select name="target">${options(
+            state.targets.map(([key, label, extra]) => [
+              key,
+              label,
+              extra && !state.compatibility && target !== key,
+            ]),
+            target,
+          )}</select></label>`
+    }
     <div class="fields" data-if="clash"${target === 'mihomo' ? '' : ' hidden'}>
       <label>分流预设<select name="preset">${options(
         state.presets.map(({ id: key, label }) => [key, label]),
         data.preset || 'smart',
       )}</select></label>
       <p class="field-note" data-preset>${escape(state.presets.find(({ id: key }) => key === (data.preset ?? 'smart'))?.description)}</p>
-      <label class="check"><input type="checkbox" name="regions"${checked(data.regions !== false)}> 按识别出的地区建立测速组</label>
+      <label class="check" data-optional-clash-layout${fixedRegions ? ' hidden' : ''}><input type="checkbox" name="regions"${checked(data.regions !== false)}> 按识别出的地区建立测速组</label>
       ${routingFields(data, state)}
-      ${tagGroupFields(data.routing?.tagGroup)}
+      ${tagGroupFields(data.routing?.tagGroup, fixedRegions)}
     </div>
     <label class="check"><input type="checkbox" name="all"${checked(all)}> 包含所有启用的订阅</label>
     <div class="choice-list" data-if="sources"${all ? ' hidden' : ''}>
       ${state.sources.length ? state.sources.map((source) => `<label class="check"><input type="checkbox" name="sources" value="${escape(source.id)}"${checked(data.sources?.includes(source.id))}> ${escape(source.name)}</label>`).join('') : '<p>添加订阅后可在这里选择来源。</p>'}
-    </div>${id === 'default' ? '' : encryptionField(data)}${pipelineFields(data, state)}${moduleChoices(data, state)}`;
+    </div>${isDefault ? '' : encryptionField(data)}${pipelineFields(data, state)}${moduleChoices(data, state)}`;
 }
 
 function fileForm(data, state) {
@@ -240,16 +264,50 @@ function syncForm(data, state) {
     <label>自动同步间隔（分钟）<input name="interval" type="number" value="${data.interval ?? 0}" min="0" max="10080"><small>填 0 时按需手动同步。</small></label>`;
 }
 
-function shareForm(data, state) {
+function shareFormatFields(data, state) {
+  const kind = data.kind ?? 'profile';
+  const platform = data.platform ?? 'clash';
+  const file = kind === 'file';
+  const qx = platform === 'qx';
+  const full = !qx && data.includeConfig !== false;
+  return `<label>分享内容<select name="kind">${options(
+    [
+      ['profile', '默认订阅'],
+      ['file', '文件', !state.files.length],
+    ],
+    kind,
+  )}</select></label>
+  <label data-if="share-file"${file ? '' : ' hidden'}>文件<select name="resource" required${file ? '' : ' disabled'}>${options(
+    state.files.map(({ id, name }) => [id, name]),
+    data.resource,
+  )}</select></label>
+  <div class="fields" data-if="share-subscription"${file ? ' hidden' : ''}>
+    <label>客户端<select name="platform"${file ? ' disabled' : ''}>${options(
+      [
+        ['clash', 'Clash / Mihomo'],
+        [
+          'qx',
+          state.compatibility || qx ? 'Quantumult X' : 'Quantumult X（需配置兼容服务）',
+          !state.compatibility && !qx,
+        ],
+      ],
+      platform,
+    )}</select></label>
+    <label class="check"><input name="includeConfig" type="checkbox" aria-describedby="share-format-hint" data-clash-checked="${qx || full}"${checked(full)}${file || qx ? ' disabled' : ''}> 包含完整配置</label>
+    <small id="share-format-hint">${qx ? 'Quantumult X 支持分享节点订阅。' : '完整配置包含节点、策略组和分流规则。取消勾选则只分享节点。'}</small>
+  </div>`;
+}
+
+function shareForm(data, state, id) {
   const localDate = data.expiresAt
     ? new Date(Date.parse(data.expiresAt) - new Date(data.expiresAt).getTimezoneOffset() * 60000)
         .toISOString()
         .slice(0, 16)
     : '';
   return `<label>设备或用途<input name="name" value="${escape(data.name)}" required maxlength="100" placeholder="例如 家里的 Mac"></label>
-    <div class="fields two">${artifactFields(data, state, { share: true })}</div>
+    ${id && !data.platform ? `<div class="fields two">${artifactFields(data, state, { share: true })}</div>` : shareFormatFields(data, state)}
     <div class="fields two"><label>到期时间<input name="expiresAt" type="datetime-local" value="${escape(localDate)}"></label>
-    <label>最多下载次数<input name="maxUses" type="number" min="1" value="${escape(data.maxUses)}"></label></div>
+    <label>最多下载次数<input name="maxUses" type="number" min="1" value="${escape(data.maxUses || '')}"></label></div>
     <small>留空时长期有效，下载次数不限。</small>
     <label>备注<textarea name="notes" rows="2" maxlength="1000">${escape(data.notes)}</textarea></label>
     <label class="check"><input name="enabled" type="checkbox"${checked(data.enabled !== false)}> 允许访问</label>
@@ -316,11 +374,16 @@ export function serializeEditor(form) {
   if (form.dataset.kind === 'share') {
     payload.enabled = values.has('enabled');
     payload.expiresAt = payload.expiresAt ? new Date(payload.expiresAt).toISOString() : null;
+    if (payload.kind === 'profile' && values.has('platform')) {
+      payload.resource = 'default';
+      payload.includeConfig = values.has('includeConfig');
+    }
   }
   if (form.dataset.kind === 'profile') {
     payload.target ??= 'mihomo';
     payload.sources = values.has('all') ? null : values.getAll('sources');
-    payload.regions = values.has('regions');
+    const fixedRegions = payload.preset === FIXED_REGION_PRESET;
+    payload.regions = fixedRegions || values.has('regions');
     const services = {};
     for (const select of form.querySelectorAll('[data-route-service]')) {
       const value = values.get(select.name);
@@ -329,14 +392,15 @@ export function serializeEditor(form) {
     }
     payload.routing = {
       services,
-      failover: values.has('failover'),
-      regions: values.has('limitRegions') ? values.getAll('regionIds') : null,
+      failover: !fixedRegions && values.has('failover'),
+      regions: !fixedRegions && values.has('limitRegions') ? values.getAll('regionIds') : null,
       exceptions: [...form.querySelectorAll('[data-exception]')].map((row) => ({
         domain: row.querySelector('[data-domain]').value,
         match: row.querySelector('[data-match]').value,
         target: row.querySelector('[data-destination]').value,
       })),
-      ...(payload.target === 'mihomo' &&
+      ...(!fixedRegions &&
+        payload.target === 'mihomo' &&
         values.has('enableTagGroup') && {
           tagGroup: {
             name: values.get('tagGroupName'),
@@ -383,30 +447,65 @@ export function changeEditor(event, state) {
   if (!form) return;
   if (input.matches('[data-step-type]'))
     input.closest('.pipeline-row').outerHTML = operationRow({ type: input.value }, state);
+  if (input.matches('[data-route-service]'))
+    serviceRoutingDrafts.get(form).set(input.dataset.routeService, input.value);
+  if (input.matches('[data-destination]')) input.dataset.routeTarget = input.value;
   if (input.name === 'preset') {
     form.querySelector('[data-preset]').textContent =
       state.presets.find(({ id }) => id === input.value)?.description || '';
     const routes = serviceRoutingDrafts.get(form);
-    const fields = form.querySelector('[data-route-services]');
-    for (const select of fields.querySelectorAll('[data-route-service]')) {
-      routes.set(select.dataset.routeService, select.value);
+    for (const select of form.querySelectorAll('[data-destination]')) {
+      select.innerHTML = exceptionDestinations(
+        state.routing,
+        input.value,
+        select.dataset.routeTarget,
+      );
     }
-    fields.innerHTML = serviceRoutingFields(state.routing, input.value, routes);
+    form.querySelector('[data-route-services]').innerHTML = serviceRoutingFields(
+      state.routing,
+      input.value,
+      routes,
+    );
+    for (const option of form.querySelectorAll('[data-optional-clash-layout]')) {
+      option.hidden = input.value === FIXED_REGION_PRESET;
+    }
   }
   if (input.name === 'all') form.querySelector('[data-if="sources"]').hidden = input.checked;
   if (input.name === 'limitRegions')
     form.querySelector('[data-if="region-options"]').hidden = !input.checked;
   if (input.name === 'target')
     form.querySelector('[data-if="clash"]').hidden = input.value !== 'mihomo';
-  if (form.dataset.kind === 'profile' && ['target', 'enableTagGroup'].includes(input.name)) {
+  if (
+    form.dataset.kind === 'profile' &&
+    ['target', 'preset', 'enableTagGroup'].includes(input.name)
+  ) {
     const fields = form.querySelector('[data-if="tag-group"]');
-    const active = form.elements.enableTagGroup.checked && form.elements.target.value === 'mihomo';
+    const active =
+      form.elements.enableTagGroup.checked &&
+      form.elements.target.value === 'mihomo' &&
+      form.elements.preset.value !== FIXED_REGION_PRESET;
     fields.hidden = !active;
     for (const field of fields.querySelectorAll('input,select')) field.disabled = !active;
   }
   if (input.name === 'kind' && form.dataset.kind === 'file')
     form.querySelector('[data-if="mihomo"]').hidden = input.value !== 'mihomo';
-  if (input.name === 'kind' && ['sync', 'share'].includes(form.dataset.kind)) {
+  const shareFormat = form.querySelector('[data-if="share-subscription"]');
+  if (shareFormat && ['kind', 'platform', 'includeConfig'].includes(input.name)) {
+    const { kind, resource, platform, includeConfig } = form.elements;
+    const file = kind.value === 'file';
+    const qx = platform.value === 'qx';
+    if (input === includeConfig) includeConfig.dataset.clashChecked = String(input.checked);
+    shareFormat.hidden = file;
+    form.querySelector('[data-if="share-file"]').hidden = !file;
+    resource.disabled = !file;
+    platform.disabled = file;
+    includeConfig.disabled = file || qx;
+    includeConfig.checked = !qx && includeConfig.dataset.clashChecked === 'true';
+    form.querySelector('#share-format-hint').textContent = qx
+      ? 'Quantumult X 支持分享节点订阅。'
+      : '完整配置包含节点、策略组和分流规则。取消勾选则只分享节点。';
+  }
+  if (input.name === 'kind' && !shareFormat && ['sync', 'share'].includes(form.dataset.kind)) {
     form.elements.resource.innerHTML = options(
       (input.value === 'profile' ? state.profiles : state.files).map(({ id, name }) => [id, name]),
     );
@@ -422,8 +521,9 @@ export function changeEditor(event, state) {
 export function editException(button, state) {
   if (button.dataset.exceptionAction === 'remove') button.closest('[data-exception]').remove();
   else {
-    const rows = button.closest('form').querySelector('[data-exceptions]');
-    rows.insertAdjacentHTML('beforeend', exceptionRow({}, state));
+    const form = button.closest('form');
+    const rows = form.querySelector('[data-exceptions]');
+    rows.insertAdjacentHTML('beforeend', exceptionRow({}, state, form.elements.preset.value));
     rows.lastElementChild.querySelector('input').focus();
   }
 }

@@ -1,9 +1,17 @@
 import { stringify } from 'yaml';
+import {
+  buildCityGroups,
+  CITY_RESERVED_NAMES,
+  CITY_SERVICE_DEFINITIONS,
+  CITY_TARGETS,
+} from './city-routing.mjs';
 import { AppError } from './errors.mjs';
+import { validateGroupFilters } from './group-filters.mjs';
 import { canonicalValue } from './node-identity.mjs';
 import { MEDIA_SERVICES } from './node-media.mjs';
 import { QX_INTERNATIONAL_SITE, QX_SERVICES } from './qx-routing.mjs';
 import { REGIONS, regionOf } from './regions.mjs';
+import { toClashRule } from './routing-rules.mjs';
 
 export const PRESETS = [
   {
@@ -16,6 +24,12 @@ export const PRESETS = [
     label: 'QX 风格分流',
     description:
       '按服务分组，Apple、Microsoft 与测速默认直连。已识别的国际流量走代理，未匹配流量默认直连。',
+  },
+  {
+    id: 'qx-regions',
+    label: '地区与城市分流',
+    description:
+      '五个地区及其他地区，美国和日本按已测出口城市细分。AI 可直接选城市，流媒体使用一个策略组。',
   },
   { id: 'proxy', label: '代理优先', description: '局域网直连，其余流量统一交给代理组。' },
 ];
@@ -32,6 +46,7 @@ export const ROUTING_TARGETS = [
   ['direct', '直连'],
   ...REGIONS.map(({ code, name }) => [code, name]),
 ];
+export const ROUTING_TARGETS_BY_PRESET = { 'qx-regions': CITY_TARGETS };
 const SMART_SERVICES = [
   {
     id: 'ai',
@@ -89,6 +104,7 @@ const PRESET_SERVICES = {
     { ...SMART_SERVICES[1], geosites: ['telegram'] },
     ...QX_SERVICES,
   ],
+  'qx-regions': CITY_SERVICE_DEFINITIONS,
 };
 export const ROUTING_SERVICES_BY_PRESET = Object.fromEntries(
   Object.entries(PRESET_SERVICES).map(([preset, services]) => [
@@ -114,31 +130,35 @@ const RESERVED = new Set([
 ]);
 
 function reservedForPreset(preset) {
-  return new Set([...RESERVED, ...(PRESET_SERVICES[preset] ?? []).map(({ name }) => name)]);
+  const additional =
+    preset === 'qx-regions'
+      ? CITY_RESERVED_NAMES
+      : (PRESET_SERVICES[preset] ?? []).map(({ name }) => name);
+  return new Set([...RESERVED, ...additional]);
 }
 const PRIVATE_RULES = [
-  'DOMAIN-SUFFIX,localhost,DIRECT',
-  'DOMAIN-SUFFIX,local,DIRECT',
-  'DOMAIN-SUFFIX,lan,DIRECT',
-  'IP-CIDR,10.0.0.0/8,DIRECT,no-resolve',
-  'IP-CIDR,172.16.0.0/12,DIRECT,no-resolve',
-  'IP-CIDR,192.168.0.0/16,DIRECT,no-resolve',
-  'IP-CIDR,127.0.0.0/8,DIRECT,no-resolve',
-  'IP-CIDR,169.254.0.0/16,DIRECT,no-resolve',
-  'IP-CIDR,100.64.0.0/10,DIRECT,no-resolve',
-  'IP-CIDR6,::1/128,DIRECT,no-resolve',
-  'IP-CIDR6,fc00::/7,DIRECT,no-resolve',
-  'IP-CIDR6,fe80::/10,DIRECT,no-resolve',
+  ...['localhost', 'local', 'lan'].map((value) => domainSuffix(value, 'DIRECT')),
+  ...[
+    '10.0.0.0/8',
+    '172.16.0.0/12',
+    '192.168.0.0/16',
+    '127.0.0.0/8',
+    '169.254.0.0/16',
+    '100.64.0.0/10',
+    '::1/128',
+    'fc00::/7',
+    'fe80::/10',
+  ].map((value) => networkRule(value, 'DIRECT')),
 ];
 const TELEGRAM_RANGES = [
-  'IP-CIDR,91.108.4.0/22,Telegram,no-resolve',
-  'IP-CIDR,91.108.8.0/22,Telegram,no-resolve',
-  'IP-CIDR,91.108.12.0/22,Telegram,no-resolve',
-  'IP-CIDR,91.108.16.0/22,Telegram,no-resolve',
-  'IP-CIDR,91.108.20.0/22,Telegram,no-resolve',
-  'IP-CIDR,91.108.56.0/22,Telegram,no-resolve',
-  'IP-CIDR,149.154.160.0/20,Telegram,no-resolve',
-  'IP-CIDR6,2001:b28:f23d::/48,Telegram,no-resolve',
+  '91.108.4.0/22',
+  '91.108.8.0/22',
+  '91.108.12.0/22',
+  '91.108.16.0/22',
+  '91.108.20.0/22',
+  '91.108.56.0/22',
+  '149.154.160.0/20',
+  '2001:b28:f23d::/48',
 ];
 const DOMAIN_NAMES = [
   'baidu.com',
@@ -364,10 +384,15 @@ export function validateRouting(input = {}, preset = 'smart') {
     failover = false,
     exceptions = [],
     tagGroup: inputGroup,
+    groupFilters: inputFilters,
   } = input ?? {};
-  const tagGroup = validateTagGroup(inputGroup, preset);
-  const validTarget = (target) => ROUTING_TARGETS.some(([value]) => value === target);
+  const compact = preset === 'qx-regions';
+  const tagGroup = compact ? null : validateTagGroup(inputGroup, preset);
+  const groupFilters = validateGroupFilters(inputFilters);
+  const targets = ROUTING_TARGETS_BY_PRESET[preset] ?? ROUTING_TARGETS;
+  const validTarget = (target) => targets.some(([value]) => value === target);
   if (
+    !compact &&
     regions !== null &&
     (!Array.isArray(regions) ||
       regions.some((region) => !REGIONS.some(({ code }) => code === region)))
@@ -386,9 +411,10 @@ export function validateRouting(input = {}, preset = 'smart') {
   );
   return {
     services: overrides,
-    regions: regions && [...new Set(regions)],
-    failover: Boolean(failover),
+    regions: !compact && regions ? [...new Set(regions)] : null,
+    failover: !compact && Boolean(failover),
     ...(tagGroup && { tagGroup }),
+    ...(Object.keys(groupFilters).length && { groupFilters }),
     exceptions: exceptions.map((item) => {
       if (!validTarget(item?.target) || !['exact', 'suffix'].includes(item.match)) {
         throw new AppError('域名例外的匹配方式或线路无效');
@@ -416,7 +442,83 @@ export function explainDomain(rules, input) {
   return { hostname, rule: null, target: null, unresolved };
 }
 
-export function buildClash(nodes, preset, { regions = true, routing = {}, taggedNodes = [] } = {}) {
+function ruleExceptions(routing, destination) {
+  return (routing.exceptions ?? []).map(({ match, domain, target }) => ({
+    kind: match === 'exact' ? 'domain' : 'domainSuffix',
+    value: domain,
+    target: destination(target),
+  }));
+}
+
+function domainSuffix(value, target) {
+  return { kind: 'domainSuffix', value, target };
+}
+
+function networkRule(value, target) {
+  return { kind: value.includes(':') ? 'network6' : 'network', value, target, resolve: false };
+}
+
+function serviceRules({ domains, geosites = [] }, target) {
+  return [
+    ...domains.map((domain) => domainSuffix(domain, target)),
+    ...geosites.map((value) => ({ kind: 'geosite', value, target })),
+  ];
+}
+
+function chinaRules() {
+  return [
+    ...['cn', ...DOMAIN_NAMES].map((domain) => domainSuffix(domain, 'DIRECT')),
+    { kind: 'geosite', value: 'cn', target: 'DIRECT' },
+  ];
+}
+
+function clashConfiguration(nodes, groups, rules) {
+  return {
+    'mixed-port': 7890,
+    'allow-lan': false,
+    mode: 'rule',
+    'log-level': 'warning',
+    ipv6: true,
+    profile: { 'store-selected': true },
+    proxies: nodes,
+    'proxy-groups': groups,
+    rules: rules.map(toClashRule),
+  };
+}
+
+function buildCityClash(nodes, routing, locations) {
+  const { groups, destination } = buildCityGroups(nodes, routing, locations, testGroup);
+  const auto = destination('auto');
+  const usGroup = groups.find(({ name }) => name === destination('US'));
+  const priority = QX_SERVICES.flatMap((service) => {
+    if (service.id === 'googleVoice') {
+      return serviceRules(service, usGroup?.proxies[0] === 'REJECT' ? auto : destination('US'));
+    }
+    return service.id === 'speedtest' ? serviceRules(service, 'DIRECT') : [];
+  });
+  const vendors = QX_SERVICES.filter(({ id }) => ['apple', 'microsoft'].includes(id));
+  const rules = [
+    ...PRIVATE_RULES,
+    ...ruleExceptions(routing, destination),
+    ...priority,
+    ...CITY_SERVICE_DEFINITIONS.flatMap((service) => serviceRules(service, service.name)),
+    ...vendors.flatMap((service) => serviceRules(service, 'DIRECT')),
+    ...TELEGRAM_RANGES.map((range) => networkRule(range, auto)),
+    { kind: 'geosite', value: 'telegram', target: auto },
+    ...chinaRules(),
+    { kind: 'geosite', value: QX_INTERNATIONAL_SITE, target: auto },
+    { kind: 'geoip', value: 'CN', target: 'DIRECT' },
+    { kind: 'fallback', target: CITY_SERVICE_DEFINITIONS.find(({ id }) => id === 'final').name },
+  ];
+  return clashConfiguration(nodes, groups, rules);
+}
+
+export function buildClash(
+  nodes,
+  preset,
+  { regions = true, routing = {}, taggedNodes = [], locations } = {},
+) {
+  if (preset === 'qx-regions') return buildCityClash(nodes, routing, locations);
   const targets = nodes.map(({ name }) => name);
   const regional = new Map();
   const reserved = reservedForPreset(preset);
@@ -487,38 +589,22 @@ export function buildClash(nodes, preset, { regions = true, routing = {}, tagged
   const final = services.find(({ id }) => id === 'final')?.name ?? OVERSEAS;
   const rules = [
     ...PRIVATE_RULES,
-    ...(routing.exceptions ?? []).map(
-      ({ match, domain, target }) =>
-        `${match === 'exact' ? 'DOMAIN' : 'DOMAIN-SUFFIX'},${domain},${destination(target)}`,
-    ),
+    ...ruleExceptions(routing, destination),
     ...(services.length
       ? [
-          ...services.flatMap(({ name, domains, geosites = [] }) => [
-            ...domains.map((domain) => `DOMAIN-SUFFIX,${domain},${name}`),
-            ...geosites.map((category) => `GEOSITE,${category},${name}`),
-          ]),
-          ...TELEGRAM_RANGES,
-          'DOMAIN-SUFFIX,cn,DIRECT',
-          ...DOMAIN_NAMES.map((name) => `DOMAIN-SUFFIX,${name},DIRECT`),
-          'GEOSITE,cn,DIRECT',
-          ...(preset === 'qx' ? [`GEOSITE,${QX_INTERNATIONAL_SITE},${OVERSEAS}`] : []),
-          'GEOIP,CN,DIRECT',
+          ...services.flatMap((service) => serviceRules(service, service.name)),
+          ...TELEGRAM_RANGES.map((range) => networkRule(range, 'Telegram')),
+          ...chinaRules(),
+          ...(preset === 'qx'
+            ? [{ kind: 'geosite', value: QX_INTERNATIONAL_SITE, target: OVERSEAS }]
+            : []),
+          { kind: 'geoip', value: 'CN', target: 'DIRECT' },
         ]
       : []),
-    `MATCH,${final}`,
+    { kind: 'fallback', target: final },
   ];
 
-  return {
-    'mixed-port': 7890,
-    'allow-lan': false,
-    mode: 'rule',
-    'log-level': 'warning',
-    ipv6: true,
-    profile: { 'store-selected': true },
-    proxies: nodes,
-    'proxy-groups': groups,
-    rules,
-  };
+  return clashConfiguration(nodes, groups, rules);
 }
 
 export function yamlText(value) {

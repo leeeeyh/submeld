@@ -5,9 +5,11 @@ import {
   ROUTING_SERVICES,
   ROUTING_SERVICES_BY_PRESET,
   ROUTING_TARGETS,
+  ROUTING_TARGETS_BY_PRESET,
   yamlText,
 } from '../domain/clash-profile.mjs';
 import { REGIONS } from '../domain/regions.mjs';
+import { GROUP_FILTER_FIELDS } from '../domain/group-filters.mjs';
 import { parseSubscription } from '../domain/parse-nodes.mjs';
 import { artifact, json, jsonBody } from './responses.mjs';
 import { workspaceTool } from './workspace-tools.mjs';
@@ -83,6 +85,8 @@ export function createRoutes({
         services: ROUTING_SERVICES,
         servicesByPreset: ROUTING_SERVICES_BY_PRESET,
         targets: ROUTING_TARGETS,
+        targetsByPreset: ROUTING_TARGETS_BY_PRESET,
+        groupFilterFields: GROUP_FILTER_FIELDS,
         regions: REGIONS.map(({ code, name }) => [code, name]),
       },
       compatibility: compatibility.enabled,
@@ -208,8 +212,15 @@ export function createRoutes({
         return json(response, { deleted: true });
       }
     }
-    if (method === 'GET' && action === 'preview' && kind === 'profile')
-      return json(response, await profiles.preview(id));
+    if (method === 'GET' && action === 'preview' && kind === 'profile') {
+      const draft =
+        new URL(request.url, 'http://submeld.local').searchParams.get('draft') === 'true';
+      return json(response, await profiles.preview(id, { draft }));
+    }
+    if (method === 'POST' && action === 'group-filter' && kind === 'profile') {
+      const { id: profileId } = await profiles.editGroupFilter(id, await jsonBody(request, 16_384));
+      return json(response, { id: profileId });
+    }
     if (method === 'GET' && action === 'preview' && kind === 'file')
       return json(response, { output: (await files.render(files.get(id))).text });
     if (method === 'POST' && action === 'refresh') {

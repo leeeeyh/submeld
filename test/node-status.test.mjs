@@ -304,7 +304,7 @@ test('manual IP quality discards a result if the row changes while it is being c
   assert.equal(service.view().rows[0].status, 'unchecked');
 });
 
-test('regular batch records country and stability for the node’s attributes', async (t) => {
+test('regular batch records measured exit location and stability for the node’s attributes', async (t) => {
   const { service, source } = driver(t, {
     annotate: true,
     async probe(proxy) {
@@ -312,7 +312,7 @@ test('regular batch records country and stability for the node’s attributes', 
       return { ip: '203.0.113.51', latencyMs: 29 };
     },
     async locate() {
-      return { countryCode: 'JP' };
+      return { countryCode: 'JP', country: 'Japan', region: 'Tokyo', city: 'Chiyoda' };
     },
   });
   source('A', [node(1), node(2, { name: 'Broken' })]);
@@ -327,6 +327,15 @@ test('regular batch records country and stability for the node’s attributes', 
   );
   assert.equal(result.rows[0].attributes.countryCode, 'JP');
   assert.equal(result.rows[1].attributes.countryCode, null);
+  assert.deepEqual(result.rows[0].attributes.exitLocation, {
+    ip: '203.0.113.51',
+    countryCode: 'JP',
+    country: 'Japan',
+    region: 'Tokyo',
+    city: 'Chiyoda',
+    checkedAt: result.rows[0].checkedAt,
+  });
+  assert.equal(result.rows[1].attributes.exitLocation, null);
 });
 
 test('media detection only probes selected nodes and selected fixed services', async (t) => {

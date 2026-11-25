@@ -191,50 +191,161 @@ export function overview(state, preview) {
     </div>`;
 }
 
-function groupPreview(preview) {
-  if (!preview?.total)
+const CONNECTION_LABELS = {
+  success: '已测通',
+  failed: '失败',
+  queued: '等待检测',
+  running: '检测中',
+  cancelled: '已取消',
+  unsupported: '暂不支持',
+  unchecked: '未检测',
+};
+const SERVICE_NAMES = { netflix: 'Netflix', disney: 'Disney+' };
+const DESTINATION_LABELS = { DIRECT: '直连', REJECT: '拒绝', 'REJECT-DROP': '丢弃' };
+const MEMBERS_PER_PAGE = 50;
+
+function destinationLabel(name) {
+  return Object.hasOwn(DESTINATION_LABELS, name) ? DESTINATION_LABELS[name] : name;
+}
+
+function memberDetails(node) {
+  const { quality, stability, media } = node;
+  const location = [...new Set([node.country || node.countryCode, node.city].filter(Boolean))].join(
+    ' · ',
+  );
+  const rate = Number.isFinite(stability?.successRate) ? `${stability.successRate}%` : '—';
+  const median = Number.isFinite(stability?.medianMs) ? `${stability.medianMs} ms` : '—';
+  const risk = Number.isFinite(quality?.fraudScore) ? `${quality.fraudScore} / 100` : '—';
+  const home =
+    quality?.isResidential === true ? '家宽' : quality?.isResidential === false ? '非家宽' : '';
+  const services = Object.entries(SERVICE_NAMES)
+    .filter(([key]) => media?.[key]?.confirmation?.checkedAt && !media[key].confirmation.stale)
+    .map(([, label]) => label);
+  return `<tr>
+    <th scope="row">${escape(node.name)}</th>
+    <td>${escape(node.sourceName || '—')}</td>
+    <td><code>${escape(node.protocol || node.type || '—')}</code></td>
+    <td>${escape(location || '—')}</td>
+    <td>${CONNECTION_LABELS[node.status] || '—'}</td>
+    <td>${Number.isFinite(node.multiplier) ? `${escape(node.multiplier)}×` : '—'}</td>
+    <td>${escape(rate)}${Number.isFinite(stability?.samples) ? `<small>${escape(stability.samples)} 次</small>` : ''}</td>
+    <td>${escape(median)}</td>
+    <td>${escape(risk)}${home ? `<small>${home}</small>` : ''}</td>
+    <td>${escape(services.join('、') || '—')}</td>
+    <td>${escape(node.tags?.join('、') || '—')}</td>
+  </tr>`;
+}
+
+export function profileGroupDetails(group, nodes, page = 0) {
+  const members = group.members || [];
+  const pages = Math.max(1, Math.ceil(members.length / MEMBERS_PER_PAGE));
+  const current = Math.min(page, pages - 1);
+  const routes = (group.proxies ?? []).filter((name) => !nodes.has(name)).map(destinationLabel);
+  const choices = routes.length
+    ? `<p class="profile-group-choices"><strong>其他线路选项</strong> ${escape(routes.join('、'))}</p>`
+    : '';
+  const markup = `${choices}${
+    members.length
+      ? `<div class="table-wrap profile-group-table-wrap" tabindex="0" role="region" aria-label="${escape(group.name)}的节点详情">
+      <table class="profile-group-table"><thead><tr>
+        <th scope="col">节点</th><th scope="col">订阅</th><th scope="col">协议</th><th scope="col">出口地区（估算）</th>
+        <th scope="col">连通性</th><th scope="col">倍率</th><th scope="col">近 24 小时成功率</th><th scope="col">延迟中位数</th>
+        <th scope="col">IPPure 风险 / 家宽</th><th scope="col">已确认播放</th><th scope="col">标签</th>
+      </tr></thead><tbody>${members
+        .slice(current * MEMBERS_PER_PAGE, (current + 1) * MEMBERS_PER_PAGE)
+        .map((name) => memberDetails(nodes.get(name) ?? { name }))
+        .join('')}</tbody></table>
+    </div>${
+      pages > 1
+        ? `<div class="profile-group-pagination">
+      ${action('上一页', 'caret-left', 'previous-group-members', group.name, 'compact', current === 0)}
+      <span>第 ${current + 1} / ${pages} 页</span>
+      ${action('下一页', 'caret-right', 'next-group-members', group.name, 'compact', current + 1 === pages)}
+    </div>`
+        : ''
+    }`
+      : `<p class="profile-group-empty">${group.filter ? '没有匹配的节点，此组将拒绝连接。' : '此组没有节点。'}</p>`
+  }`;
+  return { markup, page: current };
+}
+
+function groupPreview(preview, canFilter) {
+  const groups = preview.groups ?? [];
+  if (!preview.total && !groups.length)
     return emptyState(
       'stack',
       '配置暂时没有可用节点',
       '刷新此配置关联的订阅来源后，就能查看策略组和节点。',
     );
   return `<div class="preview">
-    <div class="preview-summary"><span><strong>${numeral(preview.total)}</strong> 个节点</span><span><strong>${preview.availableSources}/${preview.selectedSources}</strong> 个可用来源</span>
+    <div class="preview-summary"><span>${preview.active ? '已发布配置' : '草稿预览'}</span><span><strong>${numeral(preview.total)}</strong> 个节点</span><span><strong>${preview.availableSources}/${preview.selectedSources}</strong> 个可用来源</span>
     ${preview.ruleCount ? `<span><strong>${preview.ruleCount}</strong> 条分流规则</span>` : ''}
     ${preview.staleSources ? `<span class="error-detail">${preview.staleSources} 个来源使用缓存</span>` : ''}</div>
-    ${preview.groups.length ? `<div class="groups">${preview.groups.map((group) => `<div class="group">${icon(group.type === 'url-test' ? 'gauge' : 'git-branch')}<div><strong>${escape(group.name)}</strong><small>${group.type === 'url-test' ? '延迟测试' : '默认 ' + escape(group.default)}</small></div><span class="mono">${group.choices}</span></div>`).join('')}</div>` : ''}
-    <details class="details"><summary>预览节点 · ${Math.min(preview.total, 100)} 个</summary><ul class="node-list">${preview.nodes.map((node) => `<li><span>${escape(node.name)}</span><code>${escape(node.type)}</code></li>`).join('')}</ul></details>
+    ${
+      groups.length
+        ? `<div class="profile-groups">${groups
+            .map(
+              (
+                group,
+                index,
+              ) => `<section class="profile-group" data-profile-group="${escape(group.name)}">
+      <div class="profile-group-heading">
+        <button type="button" class="profile-group-toggle" data-action="toggle-group-members" data-id="${escape(group.name)}" aria-expanded="false" aria-controls="group-members-${index}">
+          ${icon('caret-right')}<span><strong>${escape(group.name)}</strong>
+            <small>${group.type === 'url-test' ? '延迟测试' : `默认 ${escape(destinationLabel(group.default) ?? '—')}`}</small></span>
+          <small>${Array.isArray(group.members) ? `${numeral(group.members.length)} 个节点 · ` : ''}${numeral(group.choices ?? group.proxies?.length ?? 0)} 个选项</small>
+        </button>
+        ${canFilter ? action(group.filter ? `编辑筛选 (${group.filter.conditions?.length ?? 0})` : '筛选', 'funnel', 'edit-group-filter', group.name, 'compact') : ''}
+      </div>
+      <div class="profile-group-content" id="group-members-${index}" data-group-members hidden></div>
+    </section>`,
+            )
+            .join('')}</div>`
+        : ''
+    }
   </div>`;
 }
 
-export function profiles(state, selection, preview, history) {
-  const profile = state.profiles.find(({ id }) => id === selection) ?? state.profiles[0];
-  return `${heading('导出配置', '选择来源和策略，把一组订阅发布为一条稳定链接。', action('新建配置', 'plus', 'new-profile', '', 'primary'))}
-    <div class="split">
-      <section class="panel collection-list">
-        <div class="panel-header"><div><h2>配置列表</h2><p>${state.profiles.length} 项配置</p></div></div>
-        ${state.profiles
-          .map(
-            (
-              item,
-            ) => `<button type="button" class="collection-item ${item.id === profile.id ? 'active' : ''}" data-action="select-profile" data-id="${escape(item.id)}" aria-pressed="${item.id === profile.id}">
-          ${icon('file-code')}<span><strong>${escape(item.name)}</strong><small>${escape(state.targets.find(([key]) => key === item.target)?.[1] || item.target)}</small></span>${icon('caret-right')}</button>`,
-          )
-          .join('')}
-      </section>
-      <section class="panel detail-panel">
-      <div class="panel-header"><div><h2>${escape(profile.name)}</h2><p>${profile.sources === null ? '包含所有启用的订阅' : `选定 ${profile.sources.length} 个订阅来源`}${profile.ageRecipients ? ' · age 加密' : ''}</p></div><div class="actions">
+const RULE_LABELS = {
+  domain: '精确域名',
+  domainSuffix: '域名及子域名',
+  domainKeyword: '域名关键词',
+  network: 'IPv4 网段',
+  network6: 'IPv6 网段',
+  geoip: 'IP 归属地',
+  geosite: '域名分类',
+  fallback: '其余流量',
+};
+
+function rulePreview(rules) {
+  if (!rules?.length) return '';
+  return `<details class="profile-rules" data-profile-rules>
+    <summary>分流规则 · ${numeral(rules.length)} 条</summary>
+    <div class="table-wrap profile-group-table-wrap" tabindex="0" role="region" aria-label="分流规则">
+      <table class="profile-rule-table">
+        <thead><tr><th scope="col">顺序</th><th scope="col">匹配方式</th><th scope="col">匹配条件</th><th scope="col">走哪条线路</th></tr></thead>
+        <tbody>${rules.map((rule, index) => `<tr><td>${index + 1}</td><td>${escape(RULE_LABELS[rule.kind] || '其他条件')}</td><td>${escape(rule.value || '—')}</td><td>${escape(destinationLabel(rule.target))}</td></tr>`).join('')}</tbody>
+      </table>
+    </div>
+  </details>`;
+}
+
+export function profiles(state, preview, history) {
+  const profile = state.profiles.find(({ id }) => id === 'default');
+  return `${heading('导出配置', '管理默认配置的策略组、分流和发布。')}
+    <section class="panel detail-panel">
+      <div class="panel-header"><div><h2>${escape(profile.name)}</h2><p>${profile.sources == null ? '包含所有启用的订阅' : `选定 ${profile.sources.length} 个订阅来源`}</p></div><div class="actions">
           ${action('编辑草稿', 'pencil-simple', 'edit-profile', profile.id)}
-          ${action('复制链接', 'copy', 'copy-profile', profile.id, 'primary', !preview?.total)}
+          ${action('复制链接', 'copy', 'copy-profile', profile.id, 'primary', !profile.active)}
         </div></div>
         ${history(profile)}
-        ${preview ? groupPreview(preview) : emptyState('file-code', '正在生成预览', '订阅节点和策略组将在这里显示。')}
-        ${preview?.ruleCount ? `<form class="domain-check" id="domain-form" data-id="${escape(profile.id)}"><label>分流查询<input name="domain" placeholder="chatgpt.com" required spellcheck="false"></label><button type="submit" class="button">查询</button><p class="form-error" hidden role="alert"></p><div data-tool-result class="feature-result" hidden></div></form>` : ''}
-        <div class="panel-end">${action('下载配置', 'download-simple', 'download-profile', profile.id, 'quiet', !preview?.total)}
+        ${preview ? groupPreview(preview, Boolean(state.routing.groupFilterFields?.length)) : emptyState('file-code', '暂无草稿预览', '')}
+        ${rulePreview(preview?.rules)}
+        ${profile.active ? `<form class="domain-check" id="domain-form" data-id="${escape(profile.id)}"><label>已发布配置的分流查询<input name="domain" placeholder="chatgpt.com" required spellcheck="false"></label><button type="submit" class="button">查询</button><p class="form-error" hidden role="alert"></p><div data-tool-result class="feature-result" hidden></div></form>` : ''}
+        <div class="panel-end">${action('下载配置', 'download-simple', 'download-profile', profile.id, 'quiet', !profile.active)}
           ${action(profile.busy ? '正在校验' : '校验并发布', 'check', 'publish-profile', profile.id, profile.draft || profile.paused ? 'primary' : '', profile.busy)}
           ${action('重置分享链接', 'key', 'rotate-profile', profile.id, 'quiet')}</div>
-      </section>
-    </div>`;
+    </section>`;
 }
 
 export function home(state) {

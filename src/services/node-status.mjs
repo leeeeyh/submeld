@@ -2,7 +2,7 @@ import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { domainToASCII } from 'node:url';
 import { AppError } from '../domain/errors.mjs';
-import { canonicalValue } from '../domain/node-identity.mjs';
+import { canonicalValue, nodeConnectionKey } from '../domain/node-identity.mjs';
 import { MEDIA_CHECK_SERVICES } from '../domain/node-media.mjs';
 import { timeZoneName } from '../domain/time-zone.mjs';
 import { isProbeSupported } from './exit-probe.mjs';
@@ -195,6 +195,20 @@ export function nodeStatusService({
     );
   }
 
+  function activeQualities() {
+    const byNode = new Map();
+    if (!qualities.size) return byNode;
+    const at = now();
+    for (const { info, node } of index().rows.values()) {
+      const record = qualities.get(info.id);
+      if (!currentQuality(record, at)) continue;
+      const { fraudScore, isResidential } = record.value;
+      if (!byNode.has(info.sourceId)) byNode.set(info.sourceId, new Map());
+      byNode.get(info.sourceId).set(nodeConnectionKey(node), { fraudScore, isResidential });
+    }
+    return byNode;
+  }
+
   function prune(rows) {
     const at = now();
     for (const [id, result] of results) {
@@ -218,6 +232,17 @@ export function nodeStatusService({
 
   function setResult(id, status, info = EMPTY_RESULT) {
     results.set(id, { at: now(), row: { status, ...info } });
+  }
+
+  function saveQuality(id, value, batchId) {
+    qualities.delete(id);
+    qualities.set(id, {
+      expiresAt: null,
+      batchId,
+      value,
+      exitBasis: results.get(id)?.row.exitIp ?? value.ip,
+    });
+    if (qualities.size > MAX_QUALITY_RESULTS) qualities.delete(qualities.keys().next().value);
   }
 
   function publicRow({ info, node }) {
@@ -583,16 +608,7 @@ export function nodeStatusService({
         if (signal.aborted) return;
         const at = now();
         const value = qualityResult(record, at);
-        if (value) {
-          qualities.delete(info.id);
-          qualities.set(info.id, {
-            expiresAt: null,
-            batchId: job.parent.id,
-            value,
-            exitBasis: results.get(info.id)?.row.exitIp ?? value.ip,
-          });
-          if (qualities.size > MAX_QUALITY_RESULTS) qualities.delete(qualities.keys().next().value);
-        }
+        if (value) saveQuality(info.id, value, job.parent.id);
         progress(job, Boolean(value));
       } catch (error) {
         if (signal.aborted) return;
@@ -709,6 +725,7 @@ export function nodeStatusService({
 
   return {
     view,
+    activeQualities,
     start,
     cancel,
     checkIppure,

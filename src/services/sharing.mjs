@@ -4,6 +4,7 @@ import { choice, optionalText, requiredText } from '../domain/validation.mjs';
 import { newToken } from '../storage/store.mjs';
 
 const SHARE_KINDS = ['profile', 'file'];
+const SHARE_PLATFORMS = ['clash', 'qx'];
 const LEGACY_TYPES = new Set(['sub', 'col', 'file']);
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
@@ -92,16 +93,35 @@ export function sharingService({ store, profiles, files, now = Date.now }) {
     }
   }
 
-  function validate(body, current) {
+  function validate(body, current, { legacy = false } = {}) {
     const fields = { ...current?.config, ...body };
-    const kind = choice(fields.kind, SHARE_KINDS, '分享对象');
-    const resource = requiredText(fields.resource, '分享对象', 64);
+    const kind = choice(fields.kind ?? (legacy ? null : 'profile'), SHARE_KINDS, '分享对象');
+    const subscription =
+      kind === 'profile' &&
+      !legacy &&
+      (!current || current.config.platform || Object.hasOwn(body, 'platform'));
+    const resource = requiredText(
+      fields.resource ?? (subscription ? 'default' : undefined),
+      '分享对象',
+      64,
+    );
+    let format;
+    if (subscription) {
+      if (resource !== 'default') throw new AppError('新订阅分享使用默认配置');
+      const platform = choice(fields.platform ?? 'clash', SHARE_PLATFORMS, '订阅平台');
+      const previous = current?.config.platform === platform ? current.config.includeConfig : null;
+      const includeConfig = body.includeConfig ?? previous ?? platform === 'clash';
+      if (typeof includeConfig !== 'boolean') throw new AppError('请选择是否包含完整配置');
+      if (platform === 'qx' && includeConfig) throw new AppError('Quantumult X 分享仅支持节点订阅');
+      format = { platform, includeConfig };
+    }
     if (!current || kind !== current.config.kind || resource !== current.config.resource) {
       store.get(kind, resource);
     }
     return {
       kind,
       resource,
+      ...format,
       name: requiredText(fields.name, '分享名称', 100),
       notes: optionalText(fields.notes, '备注', 1000),
       enabled: fields.enabled !== false,
@@ -150,7 +170,7 @@ export function sharingService({ store, profiles, files, now = Date.now }) {
     });
     if (alreadyImported) throw new AppError('已存在相同的旧分享链接');
     const priorDownloads = readLimit(usedCount);
-    const row = store.create('share', { ...validate(body), legacy });
+    const row = store.create('share', { ...validate(body, undefined, { legacy: true }), legacy });
     if (priorDownloads) store.saveSnapshot('share', row, { usedCount: priorDownloads });
     return get(row.id);
   }
@@ -168,9 +188,16 @@ export function sharingService({ store, profiles, files, now = Date.now }) {
     const service = services[config.kind];
     const row = service.get(config.resource);
     let output;
-    if (legacyTarget && config.kind === 'profile' && legacyTarget !== row.config.target) {
+    const shareTarget =
+      config.platform === 'qx'
+        ? 'QX'
+        : config.platform === 'clash' && config.includeConfig === false
+          ? 'yaml'
+          : null;
+    const target = legacyTarget || shareTarget;
+    if (target && config.kind === 'profile' && target !== row.config.target) {
       if (!service.renderTarget) throw new AppError('此分享的客户端格式暂未启用', 422);
-      output = await service.renderTarget(row, legacyTarget);
+      output = await service.renderTarget(row, target);
     } else if (config.ageRecipients && service.renderPlaintext) {
       output = await service.renderPlaintext(row);
     } else {

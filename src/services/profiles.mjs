@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { parse as parseYaml } from 'yaml';
 import {
   buildClash,
   explainDomain,
@@ -10,10 +11,17 @@ import {
 } from '../domain/clash-profile.mjs';
 import { AppError } from '../domain/errors.mjs';
 import { encryptArtifact, recipientsFrom } from '../domain/encryption.mjs';
+import { nameExitNodes } from '../domain/exit-node-names.mjs';
+import {
+  filterProxyGroups,
+  summarizeGroupMembers,
+  validateGroupFilters,
+} from '../domain/group-filters.mjs';
 import { nodeConnectionKey } from '../domain/node-identity.mjs';
 import { regionOf } from '../domain/regions.mjs';
 import { parseSubscription } from '../domain/parse-nodes.mjs';
 import { runPipeline } from '../domain/processors.mjs';
+import { fromClashRules } from '../domain/routing-rules.mjs';
 import { choice, pipelineFields, requiredText } from '../domain/validation.mjs';
 import { newToken } from '../storage/store.mjs';
 import { EXTRA_TARGETS } from './compatibility.mjs';
@@ -44,6 +52,7 @@ export function profileService({
   compatibility,
   advanced,
   nodeAttributes,
+  nodeQualities,
   validateClash = createProfileValidator(),
 }) {
   const queue = new Map();
@@ -73,7 +82,13 @@ export function profileService({
       PRESETS.map(({ id }) => id),
       '分流策略',
     );
-    const routing = validateRouting(body.routing, preset);
+    const routing = validateRouting(
+      {
+        groupFilters: previous?.config.routing?.groupFilters,
+        ...body.routing,
+      },
+      preset,
+    );
     if (routing.tagGroup && target !== 'mihomo') {
       throw new AppError('标签策略组适用于 Clash / Mihomo 完整配置');
     }
@@ -82,7 +97,7 @@ export function profileService({
       target,
       preset,
       sources: selected && [...new Set(selected)],
-      regions: body.regions !== false,
+      regions: preset === 'qx-regions' || body.regions !== false,
       routing,
       ageRecipients: previous?.id === 'default' ? '' : recipientsFrom(body.ageRecipients),
       moduleIds: [...new Set(moduleIds)],
@@ -125,12 +140,13 @@ export function profileService({
     const usable = selected.filter(({ snapshot }) => snapshot?.nodes?.length);
     const preset = config.target === 'mihomo' ? config.preset : undefined;
     const group = config.target === 'mihomo' ? config.routing?.tagGroup : undefined;
+    const rename = preset === 'qx-regions';
     const batches = usable.map(({ id, config: source, snapshot }) => ({
       name: source.name,
-      nodes: group
+      nodes: preset
         ? snapshot.nodes.map((original) => ({
             ...original,
-            [ORIGIN]: { id, original, key: nodeConnectionKey(original) },
+            [ORIGIN]: { id, sourceName: source.name, original, key: nodeConnectionKey(original) },
           }))
         : snapshot.nodes,
     }));
@@ -146,27 +162,61 @@ export function profileService({
       nodes = nodes.map(({ _subName, _subDisplayName, id, ...node }) => node);
     }
     nodes = mergeNodes([{ name: config.name, nodes }], preset);
-    const taggedNodes = group ? matchTaggedNodes(group, merged, nodes) : [];
-    if (group) nodes = nodes.map(({ [ORIGIN]: origin, ...node }) => node);
+    const origins = preset ? originsByConnection(merged) : null;
+    const qualities = preset ? nodeQualities?.() : null;
+    const entries = origins
+      ? nodes.map(({ [ORIGIN]: retained, ...node }) => {
+          const key = nodeConnectionKey(node);
+          const origin = retained ?? (node['dialer-proxy'] ? undefined : origins.get(key));
+          const attributes =
+            origin?.key === key ? nodeAttributes?.describe(origin.id, origin.original) : null;
+          const sourceName = origin?.sourceName;
+          return {
+            node,
+            nodeName: origin?.original.name ?? node.name,
+            sourceName,
+            exitLocation: attributes?.exitLocation ?? null,
+            detail: {
+              ...nodeDetails(node, sourceName, attributes),
+              quality: attributes ? qualities?.get(origin.id)?.get(key) : undefined,
+            },
+          };
+        })
+      : [];
+    if (group && typeof nodeAttributes?.describe !== 'function')
+      throw new AppError('节点标签服务未启用', 503);
+    const renamed = rename ? nameExitNodes(entries) : null;
+    if (origins) nodes = renamed?.nodes ?? entries.map(({ node }) => node);
+    const details = new Map();
+    for (const [index, { detail }] of entries.entries()) {
+      const name = nodes[index].name;
+      details.set(name, { ...detail, name });
+    }
+    const taggedNodes = group
+      ? [...details.values()].filter((node) => matchesTagGroup(group, node)).map(({ name }) => name)
+      : [];
     const clash =
       nodes.length && config.target === 'mihomo'
-        ? buildClash(nodes, config.preset, { ...config, taggedNodes })
+        ? buildClash(nodes, preset, { ...config, taggedNodes, locations: renamed?.locations })
         : null;
+    const filters = config.routing?.groupFilters;
+    if (clash && filters) {
+      clash['proxy-groups'] = filterProxyGroups(clash['proxy-groups'], filters, details);
+    }
     return {
       selected,
       usable,
       nodes,
       clash,
+      details,
+      filters,
       trace,
       tagGroup: group ? { name: group.name, matches: taggedNodes.length } : undefined,
       traffic: selected.length === 1 ? usable[0]?.snapshot.traffic : null,
     };
   }
 
-  function matchTaggedNodes(group, merged, nodes) {
-    if (typeof nodeAttributes?.describe !== 'function')
-      throw new AppError('节点标签服务未启用', 503);
-
+  function originsByConnection(merged) {
     // Native processors retain provenance. For compatibility processors that
     // round-trip via YAML, only restore uniquely identifiable connection data.
     const origins = new Map();
@@ -176,20 +226,50 @@ export function profileService({
       if (!origin) continue;
       origins.set(origin.key, origins.has(origin.key) ? null : origin);
     }
-    return nodes.flatMap((node) => {
-      const key = nodeConnectionKey(node);
-      const origin = node[ORIGIN] ?? (node['dialer-proxy'] ? undefined : origins.get(key));
-      if (
-        origin &&
-        origin.key === key &&
-        matchesTagGroup(group, nodeAttributes.describe(origin.id, origin.original))
-      )
-        return [node.name];
-      return [];
-    });
+    return origins;
   }
 
-  function summarize({ selected, usable, nodes, clash, trace, tagGroup }) {
+  function nodeDetails(node, source, attributes) {
+    const { exitLocation, multiplier, tags, stability, status, media } = attributes ?? {};
+    return {
+      name: node.name,
+      protocol: node.type,
+      sourceName: source ?? null,
+      country: exitLocation?.country ?? null,
+      countryCode: exitLocation?.countryCode ?? attributes?.countryCode ?? null,
+      city: exitLocation?.city ?? null,
+      tags: tags ?? [],
+      multiplier: multiplier ?? null,
+      stability: stability ?? null,
+      status: status ?? null,
+      media: media ?? null,
+    };
+  }
+
+  function summarizeRouting(clash, details, filters, includeQuality) {
+    const groups = clash?.['proxy-groups'] ?? [];
+    const members = summarizeGroupMembers(groups, details);
+    return {
+      rules: fromClashRules(clash?.rules ?? []),
+      groups: groups.map(({ name, type, proxies }) => ({
+        name,
+        type,
+        choices: proxies.length,
+        default: proxies[0],
+        proxies,
+        members: members.get(name) ?? [],
+        filter: Object.hasOwn(filters ?? {}, name) ? filters[name] : null,
+      })),
+      nodeDetails: Array.from(details.values(), ({ quality, ...detail }) =>
+        includeQuality && quality ? { ...detail, quality } : detail,
+      ),
+    };
+  }
+
+  function summarize(
+    { selected, usable, nodes, clash, details, filters, trace, tagGroup },
+    { includeQuality = false } = {},
+  ) {
     const regions = new Map();
     for (const node of nodes) {
       const region = regionOf(node.name);
@@ -202,13 +282,7 @@ export function profileService({
       staleSources: usable.filter(({ snapshot }) => snapshot.error || snapshot.waitingForHome)
         .length,
       ruleCount: clash?.rules.length ?? 0,
-      groups:
-        clash?.['proxy-groups'].map(({ name, type, proxies }) => ({
-          name,
-          type,
-          choices: proxies.length,
-          default: proxies[0],
-        })) ?? [],
+      ...summarizeRouting(clash, details, filters, includeQuality),
       regions: Array.from(regions, ([name, count]) => ({ name, count })),
       nodes: nodes.slice(0, 100).map(({ name, type }) => ({ name, type })),
       trace,
@@ -361,8 +435,9 @@ export function profileService({
     throw new AppError('此配置暂未发布，请先刷新订阅或在导出页发布', 409);
   }
 
-  async function preview(id) {
+  async function preview(id, { draft = false } = {}) {
     const profile = store.get('profile', id);
+    if (draft) return summarize(await materialize(profile.config), { includeQuality: true });
     const active = activeVersion(profile.snapshot);
     if (!active)
       return {
@@ -371,8 +446,10 @@ export function profileService({
         selectedSources: sourceRecords(profile.config).length,
         staleSources: 0,
         ruleCount: 0,
+        rules: [],
         groups: [],
         nodes: [],
+        nodeDetails: [],
         trace: [],
       };
     const selected = sourceRecords(active.config);
@@ -381,7 +458,41 @@ export function profileService({
         snapshot?.nodes?.length &&
         (snapshot.error || snapshot.waitingForHome || snapshot.replacementPending),
     ).length;
-    return { ...active.preview, staleSources, active: metadata(active) };
+    let preview = active.preview;
+    if (active.config.target === 'mihomo' && !preview.nodeDetails) {
+      const clash = parseYaml((active.dataset ?? active.artifact).text);
+      const details = new Map(clash.proxies.map((node) => [node.name, nodeDetails(node)]));
+      preview = {
+        ...preview,
+        ...summarizeRouting(clash, details, active.config.routing?.groupFilters),
+      };
+    }
+    return { ...preview, staleSources, active: metadata(active) };
+  }
+
+  async function editGroupFilter(id, { name, filter } = {}) {
+    const previous = store.get('profile', id);
+    if (previous.config.target !== 'mihomo') throw new AppError('此配置没有可编辑的策略组');
+    if (typeof name !== 'string' || !name.trim() || filter === undefined) {
+      throw new AppError('请选择策略组和筛选条件');
+    }
+    const { routing = {} } = previous.config;
+    let filters = { ...routing.groupFilters };
+    if (filter === null && Object.hasOwn(filters, name)) {
+      delete filters[name];
+    } else {
+      const { clash } = await materialize(previous.config);
+      if (!clash?.['proxy-groups'].some((group) => group.name === name)) {
+        throw new AppError('找不到该策略组，请重新预览当前配置', 404);
+      }
+      if (filter === null) return previous;
+      filters = { ...filters, ...validateGroupFilters({ [name]: filter }) };
+    }
+    const { groupFilters, ...nextRouting } = routing;
+    if (Object.keys(filters).length) nextRouting.groupFilters = validateGroupFilters(filters);
+    const config = { ...previous.config, routing: nextRouting };
+    if (!Object.keys(nextRouting).length) delete config.routing;
+    return store.edit('profile', previous, config);
   }
 
   return {
@@ -389,6 +500,7 @@ export function profileService({
     presets: PRESETS,
     list,
     preview,
+    editGroupFilter,
     publish,
     publishForSource,
     rollback,
@@ -403,7 +515,7 @@ export function profileService({
       const previous = id ? store.get('profile', id) : undefined;
       const result = await materialize(validate(body, previous));
       return {
-        ...summarize(result),
+        ...summarize(result, { includeQuality: true }),
         ...(body.domain && { match: explainDomain(result.clash?.rules ?? [], body.domain) }),
       };
     },

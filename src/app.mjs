@@ -71,6 +71,7 @@ export function createApp(options = {}) {
     advanced,
     validateClash,
     nodeAttributes,
+    nodeQualities: nodeStatus.activeQualities,
   });
   const subscriptions = subscriptionService({
     store,

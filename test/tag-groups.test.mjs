@@ -141,6 +141,74 @@ test('settings changes invalidate earlier node evidence and cannot produce an em
   assert.equal(preview.groups.find(({ name }) => name === '流媒体').default, '海外代理');
 });
 
+test('the default city profile names measured exits and applies group changes only when published', async (t) => {
+  const checkedAt = new Date().toISOString();
+  const observed = (countryCode, city, ip) => ({ countryCode, city, ip, checkedAt });
+  const attributes = new Map([
+    [
+      'A:JP Imported Label',
+      sampleAttributes({ exitLocation: observed('US', 'Phoenix', '192.0.2.1') }),
+    ],
+    [
+      'A:Same Country',
+      sampleAttributes({
+        tags: [],
+        exitLocation: observed('US', 'Phoenix (Southbank)', '192.0.2.2'),
+      }),
+    ],
+    ['A:TW Claimed', sampleAttributes({ countryCode: null, exitLocation: null })],
+  ]);
+  const { profiles, addSource } = workspace(t, attributes);
+  addSource('A', [
+    node('JP Imported Label', 'one'),
+    { ...node('Same Country', 'two'), 'dialer-proxy': 'JP Imported Label' },
+    node('TW Claimed', 'three'),
+  ]);
+  const draft = input({ preset: 'qx-regions', routing: {} });
+  profiles.edit('default', draft);
+  await profiles.publish('default');
+  const original = (await profiles.render(profiles.get('default'))).text;
+  const published = await profiles.preview('default');
+  const first = published.nodeDetails.find(({ tags }) => tags.includes('专用标记')).name;
+  assert.match(first, /^A-美国-0[12]$/);
+  assert.ok(published.nodeDetails.some(({ name }) => name === 'A-出口地区未确认'));
+  assert.equal(published.groups.find(({ name }) => name === '美国 · 凤凰城').members.length, 2);
+  assert.equal(published.rules.at(-1).kind, 'fallback');
+  assert.equal(parse(original).proxies[1]['dialer-proxy'], first);
+
+  const filter = {
+    match: 'all',
+    conditions: [
+      { kind: 'country', value: 'us' },
+      { kind: 'tag', value: '专用标记' },
+    ],
+  };
+  await profiles.editGroupFilter('default', { name: '美国', filter });
+  profiles.edit('default', draft);
+  const updated = await profiles.preview('default', { draft: true });
+  const country = updated.groups.find(({ name }) => name === '美国');
+  assert.deepEqual(country.members, [first]);
+  assert.deepEqual(country.proxies, [first]);
+  assert.equal(country.filter.conditions[0].value, 'US');
+  assert.ok(!JSON.stringify(updated.nodeDetails).includes('fixture-credential'));
+  assert.equal((await profiles.render(profiles.get('default'))).text, original);
+  await profiles.editGroupFilter('default', { name: '美国', filter: null });
+  assert.equal(profiles.list().find(({ id }) => id === 'default').draft, false);
+  await profiles.editGroupFilter('default', { name: '美国', filter });
+  await profiles.publish('default');
+  assert.deepEqual(
+    (await profiles.preview('default')).groups.find(({ name }) => name === '美国').members,
+    [first],
+  );
+
+  await profiles.editGroupFilter('default', { name: '美国', filter: null });
+  const cleared = (await profiles.preview('default', { draft: true })).groups.find(
+    ({ name }) => name === '美国',
+  );
+  assert.equal(cleared.members.length, 2);
+  assert.equal(cleared.filter, null);
+});
+
 test('validates tag group conditions, built-in and node-name collisions, and output type', async (t) => {
   assert.throws(() => validateRouting({ tagGroup: { name: '低倍率' } }), /至少一个筛选条件/);
   assert.throws(() => validateRouting({ tagGroup: { ...group, name: 'DIRECT' } }), /重名/);

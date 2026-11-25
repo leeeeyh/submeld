@@ -1,6 +1,7 @@
 import { request } from './api.js';
 import * as views from './views.js';
 import * as features from './features.js';
+import { openGroupFilter } from './group-filters.js';
 import { mountNodeStatus, nodeStatusPage } from './node-status.js';
 import {
   changeEditor,
@@ -26,8 +27,7 @@ const endpoints = {
 const pages = {
   overview: (state, preview) => views.overview(state, preview),
   'node-status': nodeStatusPage,
-  profiles: (state, preview) =>
-    views.profiles(state, selectedProfile, preview, features.publicationHistory),
+  profiles: (state, preview) => views.profiles(state, preview, features.publicationHistory),
   home: views.home,
   files: views.files,
   sync: views.syncPage,
@@ -40,12 +40,13 @@ let state;
 let preview;
 let previewMessage = '';
 let passwordRequired = false;
-let selectedProfile = 'default';
 let timer;
 let toastTimer;
 let loadVersion = 0;
 let selectedBackup = '';
 let stopNodeStatus;
+const profileMemberPages = new Map();
+let profileNodes = new Map();
 
 function view() {
   const key = location.hash.slice(1);
@@ -62,6 +63,36 @@ function notify(message, style = 'success') {
   }, 4500);
 }
 
+function renderProfileGroup(name) {
+  const selector = `[data-profile-group="${CSS.escape(name)}"]`;
+  const section = app.querySelector(selector);
+  if (!section) return;
+  const expanded = profileMemberPages.has(name);
+  const toggle = section.querySelector('[data-action="toggle-group-members"]');
+  const panel = section.querySelector('[data-group-members]');
+  toggle.setAttribute('aria-expanded', String(expanded));
+  panel.hidden = !expanded;
+  if (!expanded) {
+    panel.replaceChildren();
+    return;
+  }
+  const group = preview.groups.find((item) => item.name === name);
+  const detail = views.profileGroupDetails(group, profileNodes, profileMemberPages.get(name));
+  profileMemberPages.set(name, detail.page);
+  panel.innerHTML = detail.markup;
+  return panel;
+}
+
+function changeProfileGroupPage(name, delta, action) {
+  if (!profileMemberPages.has(name)) return;
+  profileMemberPages.set(name, Math.max(0, profileMemberPages.get(name) + delta));
+  const panel = renderProfileGroup(name);
+  const button = panel?.querySelector(`[data-action="${action}"]:enabled`);
+  (button ?? panel?.querySelector('.profile-group-pagination button:enabled'))?.focus({
+    preventScroll: true,
+  });
+}
+
 function render() {
   const page = view();
   const button = document.activeElement?.closest('button[data-action]');
@@ -74,6 +105,12 @@ function render() {
   app.innerHTML = views.shell(page, state, alert + pages[page](state, preview), passwordRequired);
   const nodeStatus = app.querySelector('#node-status-page');
   stopNodeStatus = nodeStatus ? mountNodeStatus(nodeStatus) : undefined;
+  if (page === 'profiles') {
+    profileNodes = new Map(
+      (preview?.nodeDetails ?? preview?.nodes ?? []).map((node) => [node.name, node]),
+    );
+    for (const name of profileMemberPages.keys()) renderProfileGroup(name);
+  }
   const exitForm = app.querySelector('#ippure-exit-form');
   if (exitForm && !exitForm.elements.sourceId.disabled) void loadIpPureNodes(exitForm);
   const navigation = app.querySelector('.sidebar nav');
@@ -95,17 +132,13 @@ async function load({ live = false } = {}) {
   const version = ++loadVersion;
   const page = view();
   const next = await request('/api/state');
-  const id =
-    page === 'overview'
-      ? 'default'
-      : next.profiles.some((item) => item.id === selectedProfile)
-        ? selectedProfile
-        : 'default';
   let nextPreview = null;
   let nextError = '';
   if (['overview', 'profiles'].includes(page)) {
+    const profile = next.profiles.find(({ id }) => id === 'default');
+    const draft = page === 'profiles' && (!profile.active || profile.draft);
     try {
-      nextPreview = await request(`/api/profiles/${id}/preview`);
+      nextPreview = await request(`/api/profiles/default/preview${draft ? '?draft=true' : ''}`);
     } catch (error) {
       nextError = error.message;
     }
@@ -117,7 +150,6 @@ async function load({ live = false } = {}) {
   state = next;
   preview = nextPreview;
   previewMessage = nextError;
-  selectedProfile = page === 'profiles' ? id : selectedProfile;
   if (
     !live ||
     (changed &&
@@ -280,9 +312,31 @@ const actions = {
     window.clearTimeout(timer);
     await boot();
   },
-  async 'select-profile'(id) {
-    selectedProfile = id;
-    await load();
+  'toggle-group-members'(name) {
+    if (profileMemberPages.has(name)) profileMemberPages.delete(name);
+    else profileMemberPages.set(name, 0);
+    renderProfileGroup(name);
+  },
+  'previous-group-members'(name) {
+    changeProfileGroupPage(name, -1, 'previous-group-members');
+  },
+  'next-group-members'(name) {
+    changeProfileGroupPage(name, 1, 'next-group-members');
+  },
+  'edit-group-filter'(name) {
+    const group = preview?.groups?.find((item) => item.name === name);
+    const fields = state.routing.groupFilterFields;
+    if (!group || !fields?.length) return;
+    openGroupFilter(editor, group, fields, async (filter) => {
+      await request('/api/profiles/default/group-filter', {
+        method: 'POST',
+        body: { name, filter },
+      });
+      editor.close();
+      profileMemberPages.set(name, 0);
+      notify(filter ? '已保存筛选草稿' : '已清除筛选草稿');
+      await load().catch((error) => notify(error.message, 'error'));
+    });
   },
   'close-editor': () => editor.close(),
   'copy-output': () => copy(editor.querySelector('.output').textContent, '已复制内容'),
@@ -669,10 +723,9 @@ document.addEventListener('submit', async (event) => {
       const { kind, id } = form.dataset;
       const path = `/api/${endpoints[kind]}${id ? `/${id}` : ''}`;
       const body = serializeEditor(form);
-      const result = await request(path, { method: id ? 'PUT' : 'POST', body });
+      await request(path, { method: id ? 'PUT' : 'POST', body });
       if (kind === 'source' && id && body.enabled)
         await request(`${path}/refresh`, { method: 'POST' });
-      if (kind === 'profile') selectedProfile = result.id;
       editor.close();
       notify(
         kind === 'source' && body.enabled
