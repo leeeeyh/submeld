@@ -59,13 +59,27 @@ export const CITY_SERVICE_DEFINITIONS = [
     domains: [...new Set(streamingRules.flatMap(({ domains }) => domains))],
     geosites: [...new Set(streamingRules.flatMap(({ geosites }) => geosites))],
   },
+  {
+    id: 'nintendo',
+    name: '任天堂',
+    domains: [
+      'nintendo.com',
+      'nintendo.net',
+      'nintendo.co.jp',
+      'nintendo.com.hk',
+      'nintendoswitch.com',
+      'nintendoswitch.net',
+    ],
+    geosites: ['nintendo'],
+  },
   { id: 'final', name: '漏网之鱼', domains: [], geosites: [] },
 ];
+export const CITY_SERVICE_GROUPS = new Set(CITY_SERVICE_DEFINITIONS.map(({ name }) => name));
 export const CITY_RESERVED_NAMES = [
   MANUAL,
   AUTOMATIC,
   ...COUNTRIES.map(([, name]) => name),
-  ...CITY_SERVICE_DEFINITIONS.map(({ name }) => name),
+  ...CITY_SERVICE_GROUPS,
 ];
 
 function select(name, proxies) {
@@ -132,7 +146,7 @@ export function buildCityGroups(nodes, routing = {}, locations = new Map(), test
     ).map((code) => countries.get(code).name),
   ];
   const destination = (id) => TARGET_NAMES.get(id) ?? AUTOMATIC;
-  const commonChoices = [AUTOMATIC, MANUAL, ...COUNTRIES.map(([, name]) => name), 'DIRECT'];
+  const commonChoices = [AUTOMATIC, MANUAL, ...COUNTRIES.map(([, name]) => name)];
   const services = CITY_SERVICE_DEFINITIONS.map(({ id, name }) => {
     const suggested = id === 'ai' ? aiChoices : id === 'final' ? ['DIRECT'] : [];
     const override = routing.services?.[id];
@@ -145,9 +159,9 @@ export function buildCityGroups(nodes, routing = {}, locations = new Map(), test
     groups: [
       select(MANUAL, names),
       testGroup(AUTOMATIC, names.length ? names : ['REJECT']),
-      ...services,
       ...countryGroups.map(({ group }) => group),
       ...cityGroups,
+      ...services,
     ],
     destination,
   };

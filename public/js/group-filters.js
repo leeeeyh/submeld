@@ -48,7 +48,13 @@ export function openGroupFilter(dialog, group, fields, save) {
       <label>匹配方式<select name="match">${filterOption('all', '满足全部条件', group.filter?.match ?? 'all')}${filterOption('any', '满足任一条件', group.filter?.match)}</select></label>
       <div class="fields" data-group-conditions>${conditions.map((condition) => conditionMarkup(fields, condition)).join('')}</div>
       <div class="actions"><button type="button" class="button compact" data-group-filter-edit="add">${icon('plus')} 添加条件</button></div>
-      <small>筛选不到节点时，该组拒绝连接。使用「校验并发布」后，客户端才会收到新配置。</small>
+      ${
+        group.groupSelection
+          ? `<small>线路组内的每个可用节点都符合所选条件组合时，才保留该线路组。要筛选单个节点，请编辑对应地区组、「手动选择」或「自动选择」的筛选。</small>
+      <small>没有匹配线路组时，此组拒绝连接。</small>`
+          : '<small>筛选不到节点时，该组拒绝连接。</small>'
+      }
+      <small>使用「校验并发布」后，客户端才会收到新配置。</small>
       <small>IPPure 条件只匹配已有对应检测结果的节点。</small>
       <p class="form-error" hidden role="alert"></p>
     </div>

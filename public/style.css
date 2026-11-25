@@ -782,6 +782,12 @@ pre,
 .profile-group-choices strong {
   margin-right: 4px;
 }
+.profile-route-members {
+  border-top: 1px solid var(--line);
+}
+.profile-route-members > summary {
+  padding: 8px 11px;
+}
 .profile-group-table-wrap {
   max-height: min(52svh, 430px);
   overflow: auto;

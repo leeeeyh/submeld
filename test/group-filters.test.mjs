@@ -196,3 +196,34 @@ test('preserves qualifying city choices and filters partial or changed child mem
   assert.deepEqual(summarizeGroupMembers(filtered, metadata).get('继承'), ['A', 'B', 'C', 'E']);
   assert.deepEqual(groups[0].proxies, ['东京', '大阪', '来源策略', 'DIRECT']);
 });
+
+test('service filters only retain existing fully matching selection groups after base filters', () => {
+  const groups = [
+    select('手动选择', ['A', 'B', 'C']),
+    { name: '自动选择', type: 'url-test', proxies: ['A', 'B', 'C'] },
+    select('美国', ['洛杉矶', 'C']),
+    select('洛杉矶', ['A', 'B']),
+    select('新加坡', ['B', 'C']),
+    select('任天堂', ['自动选择', '手动选择', '美国', '洛杉矶', '新加坡', 'DIRECT']),
+    select('GitHub', ['手动选择', '新加坡']),
+  ];
+  const metadata = new Map([
+    ['A', { protocol: 'ss', tags: ['stable'] }],
+    ['B', { protocol: 'ss', tags: ['fast'] }],
+    ['C', { protocol: 'trojan', tags: [] }],
+  ]);
+  const filters = validateGroupFilters({
+    美国: filter('all', [['protocol', 'ss']]),
+    任天堂: filter('any', [
+      ['tag', 'stable'],
+      ['tag', 'fast'],
+    ]),
+    GitHub: filter('all', [['tag', 'fast']]),
+  });
+  const serviceGroups = new Set(['任天堂', 'GitHub']);
+  const filtered = filterProxyGroups(groups, filters, metadata, serviceGroups);
+  assert.deepEqual(filtered[2].proxies, ['洛杉矶']);
+  assert.deepEqual(filtered[5].proxies, ['美国', '洛杉矶', 'DIRECT']);
+  assert.deepEqual(filtered[6].proxies, ['REJECT']);
+  assert.deepEqual(summarizeGroupMembers(filtered, metadata).get('任天堂'), ['A', 'B']);
+});

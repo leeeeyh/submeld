@@ -181,18 +181,20 @@ export function summarizeGroupMembers(groups, knownNames) {
   return new Map(groups.map(({ name, proxies }) => [name, expand(proxies ?? [], name)]));
 }
 
-export function filterProxyGroups(groups, filters, metadata = new Map()) {
+function matchesNode({ match, conditions }, metadata, name) {
+  const node = metadata.get(name);
+  if (!node) return false;
+  const eligible = ({ kind, value }) => predicates[kind](node, value);
+  return match === 'all' ? conditions.every(eligible) : conditions.some(eligible);
+}
+
+export function filterProxyGroups(groups, filters, metadata = new Map(), groupSelection) {
   if (!filters || !Object.keys(filters).length) return groups;
   const { choices, expand, isNode } = groupGraph(groups, metadata);
   const configured = (name) => Object.hasOwn(filters, name);
-  return groups.map((group) => {
-    if (!configured(group.name)) return group;
-    const { match, conditions } = filters[group.name];
-    const matches = (name) => {
-      const node = metadata.get(name);
-      const eligible = ({ kind, value }) => predicates[kind](node, value);
-      return node && (match === 'all' ? conditions.every(eligible) : conditions.some(eligible));
-    };
+  const filtered = groups.map((group) => {
+    if (!configured(group.name) || groupSelection?.has(group.name)) return group;
+    const matches = (name) => matchesNode(filters[group.name], metadata, name);
     const proxies = [];
     const represented = new Set();
     for (const name of group.proxies ?? []) {
@@ -216,5 +218,24 @@ export function filterProxyGroups(groups, filters, metadata = new Map()) {
       }
     }
     return { ...group, proxies: represented.size ? proxies : ['REJECT'] };
+  });
+  if (!groupSelection?.size) return filtered;
+
+  const members = summarizeGroupMembers(filtered, metadata);
+  return filtered.map((group) => {
+    if (!groupSelection.has(group.name) || !configured(group.name)) return group;
+    const eligible = (name) => {
+      if (groupSelection.has(name)) return false;
+      const nodes = members.get(name);
+      return (
+        nodes?.length && nodes.every((node) => matchesNode(filters[group.name], metadata, node))
+      );
+    };
+    const selected = group.proxies.filter(eligible);
+    // Keep the existing direct option in its original position when there is an eligible route.
+    const proxies = selected.length
+      ? group.proxies.filter((name) => name === 'DIRECT' || selected.includes(name))
+      : ['REJECT'];
+    return { ...group, proxies };
   });
 }

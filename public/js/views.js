@@ -236,17 +236,17 @@ function memberDetails(node) {
   </tr>`;
 }
 
-export function profileGroupDetails(group, nodes, page = 0) {
+export function profileGroupDetails(group, nodes, page = 0, routesOpen = false) {
   const members = group.members || [];
   const pages = Math.max(1, Math.ceil(members.length / MEMBERS_PER_PAGE));
   const current = Math.min(page, pages - 1);
   const routes = (group.proxies ?? []).filter((name) => !nodes.has(name)).map(destinationLabel);
   const choices = routes.length
-    ? `<p class="profile-group-choices"><strong>其他线路选项</strong> ${escape(routes.join('、'))}</p>`
+    ? `<p class="profile-group-choices"><strong>${group.groupSelection ? '可选线路组' : '其他线路选项'}</strong> ${escape(routes.join('、'))}</p>`
     : '';
-  const markup = `${choices}${
-    members.length
-      ? `<div class="table-wrap profile-group-table-wrap" tabindex="0" role="region" aria-label="${escape(group.name)}的节点详情">
+  const memberLabel = group.groupSelection ? '线路组' : '节点';
+  const memberTable = members.length
+    ? `<div class="table-wrap profile-group-table-wrap" tabindex="0" role="region" aria-label="${escape(group.name)}的节点详情">
       <table class="profile-group-table"><thead><tr>
         <th scope="col">节点</th><th scope="col">订阅</th><th scope="col">协议</th><th scope="col">出口地区（估算）</th>
         <th scope="col">连通性</th><th scope="col">倍率</th><th scope="col">近 24 小时成功率</th><th scope="col">延迟中位数</th>
@@ -264,9 +264,14 @@ export function profileGroupDetails(group, nodes, page = 0) {
     </div>`
         : ''
     }`
-      : `<p class="profile-group-empty">${group.filter ? '没有匹配的节点，此组将拒绝连接。' : '此组没有节点。'}</p>`
-  }`;
-  return { markup, page: current };
+    : `<p class="profile-group-empty">${group.filter ? `没有匹配的${memberLabel}，此组将拒绝连接。` : '此组没有节点。'}</p>`;
+  const content =
+    group.groupSelection && members.length
+      ? `<details class="profile-route-members"${routesOpen ? ' open' : ''}>
+      <summary>查看线路内的节点 · ${numeral(members.length)} 个</summary>${memberTable}
+    </details>`
+      : memberTable;
+  return { markup: choices + content, page: current };
 }
 
 function groupPreview(preview, canFilter) {

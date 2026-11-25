@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { parse as parseYaml } from 'yaml';
+import { CITY_SERVICE_GROUPS } from '../domain/city-routing.mjs';
 import {
   buildClash,
   explainDomain,
@@ -200,8 +201,14 @@ export function profileService({
         ? buildClash(nodes, preset, { ...config, taggedNodes, locations: renamed?.locations })
         : null;
     const filters = config.routing?.groupFilters;
+    const groupSelection = preset === 'qx-regions' ? CITY_SERVICE_GROUPS : undefined;
     if (clash && filters) {
-      clash['proxy-groups'] = filterProxyGroups(clash['proxy-groups'], filters, details);
+      clash['proxy-groups'] = filterProxyGroups(
+        clash['proxy-groups'],
+        filters,
+        details,
+        groupSelection,
+      );
     }
     return {
       selected,
@@ -210,6 +217,7 @@ export function profileService({
       clash,
       details,
       filters,
+      groupSelection,
       trace,
       tagGroup: group ? { name: group.name, matches: taggedNodes.length } : undefined,
       traffic: selected.length === 1 ? usable[0]?.snapshot.traffic : null,
@@ -246,7 +254,7 @@ export function profileService({
     };
   }
 
-  function summarizeRouting(clash, details, filters, includeQuality) {
+  function summarizeRouting(clash, details, filters, groupSelection, includeQuality) {
     const groups = clash?.['proxy-groups'] ?? [];
     const members = summarizeGroupMembers(groups, details);
     return {
@@ -259,6 +267,7 @@ export function profileService({
         proxies,
         members: members.get(name) ?? [],
         filter: Object.hasOwn(filters ?? {}, name) ? filters[name] : null,
+        ...(groupSelection?.has(name) && { groupSelection: true }),
       })),
       nodeDetails: Array.from(details.values(), ({ quality, ...detail }) =>
         includeQuality && quality ? { ...detail, quality } : detail,
@@ -267,7 +276,7 @@ export function profileService({
   }
 
   function summarize(
-    { selected, usable, nodes, clash, details, filters, trace, tagGroup },
+    { selected, usable, nodes, clash, details, filters, groupSelection, trace, tagGroup },
     { includeQuality = false } = {},
   ) {
     const regions = new Map();
@@ -282,7 +291,7 @@ export function profileService({
       staleSources: usable.filter(({ snapshot }) => snapshot.error || snapshot.waitingForHome)
         .length,
       ruleCount: clash?.rules.length ?? 0,
-      ...summarizeRouting(clash, details, filters, includeQuality),
+      ...summarizeRouting(clash, details, filters, groupSelection, includeQuality),
       regions: Array.from(regions, ([name, count]) => ({ name, count })),
       nodes: nodes.slice(0, 100).map(({ name, type }) => ({ name, type })),
       trace,

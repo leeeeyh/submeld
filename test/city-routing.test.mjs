@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { buildClash, explainDomain, validateRouting } from '../src/domain/clash-profile.mjs';
 import {
   buildCityGroups,
   CITY_RESERVED_NAMES,
   CITY_SERVICE_DEFINITIONS,
+  CITY_SERVICE_GROUPS,
   CITY_TARGETS,
 } from '../src/domain/city-routing.mjs';
 
@@ -35,10 +37,14 @@ test('city preset creates fixed groups, with an explicit reject when a region is
   for (const name of ['美国', '日本', '台湾']) {
     assert.deepEqual(groups.get(name), { name, type: 'select', proxies: ['REJECT'] });
   }
-  for (const name of ['AI 服务', '流媒体', 'TikTok', 'GitHub']) {
-    assert.equal(groups.get(name).proxies[0], '自动选择', name);
+  const routes = ['自动选择', '手动选择', '美国', '新加坡', '日本', '台湾', '香港', '其他地区'];
+  for (const name of CITY_SERVICE_GROUPS) {
+    assert.deepEqual(
+      groups.get(name).proxies,
+      name === '漏网之鱼' ? ['DIRECT', ...routes] : routes,
+    );
   }
-  assert.equal(groups.get('漏网之鱼').proxies[0], 'DIRECT');
+  assert.deepEqual([...groups.keys()].slice(0, routes.length).sort(), [...routes].sort());
   assert.deepEqual(
     CITY_TARGETS.map(([id]) => id),
     ['select', 'auto', 'direct', 'US', 'SG', 'JP', 'TW', 'HK', 'other'],
@@ -106,7 +112,7 @@ test('service overrides come first and the default AI route falls back to a popu
 
 test('dedicated services precede the aggregated streaming rule definitions', () => {
   const ids = CITY_SERVICE_DEFINITIONS.map(({ id }) => id);
-  assert.deepEqual(ids, ['ai', 'tiktok', 'github', 'media', 'final']);
+  assert.deepEqual(ids, ['ai', 'tiktok', 'github', 'media', 'nintendo', 'final']);
   const media = CITY_SERVICE_DEFINITIONS.find(({ id }) => id === 'media');
   for (const domain of [
     'youtube.com',
@@ -121,4 +127,20 @@ test('dedicated services precede the aggregated streaming rule definitions', () 
     assert.ok(media.geosites.includes(site), site);
   }
   assert.equal(media.domains.includes('tiktok.com'), false);
+});
+
+test('Nintendo account and Switch network rules select their policy ahead of broad routing', () => {
+  const routing = validateRouting({ services: { nintendo: 'JP' } }, 'qx-regions');
+  const clash = buildClash([{ name: 'JP route' }], 'qx-regions', { routing });
+  const nintendo = clash['proxy-groups'].find(({ name }) => name === '任天堂');
+  assert.equal(nintendo.proxies[0], '日本');
+  assert.ok(
+    nintendo.proxies.every((name) => clash['proxy-groups'].some((group) => group.name === name)),
+  );
+  for (const domain of ['accounts.nintendo.com', 'eshop.nintendo.net', 'www.nintendo.co.jp']) {
+    assert.equal(explainDomain(clash.rules, domain).target, '任天堂');
+  }
+  assert.ok(
+    clash.rules.indexOf('GEOSITE,nintendo,任天堂') < clash.rules.indexOf('GEOSITE,cn,DIRECT'),
+  );
 });

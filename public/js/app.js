@@ -77,7 +77,13 @@ function renderProfileGroup(name) {
     return;
   }
   const group = preview.groups.find((item) => item.name === name);
-  const detail = views.profileGroupDetails(group, profileNodes, profileMemberPages.get(name));
+  const routesOpen = panel.querySelector('.profile-route-members')?.open;
+  const detail = views.profileGroupDetails(
+    group,
+    profileNodes,
+    profileMemberPages.get(name),
+    routesOpen,
+  );
   profileMemberPages.set(name, detail.page);
   panel.innerHTML = detail.markup;
   return panel;
