@@ -1,4 +1,13 @@
 export const QX_INTERNATIONAL_SITE = 'geolocation-!cn';
+export const QX_GLOBAL_PROVIDER = {
+  type: 'http',
+  behavior: 'classical',
+  format: 'text',
+  url: 'https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Global/Global.list',
+  path: './rulesets/global.list',
+  proxy: '全球加速',
+  interval: 86400,
+};
 
 // Match dedicated services before the vendor and regional categories that contain them.
 export const QX_SERVICES = [

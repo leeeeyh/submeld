@@ -9,7 +9,7 @@ import { AppError } from './errors.mjs';
 import { validateGroupFilters } from './group-filters.mjs';
 import { canonicalValue } from './node-identity.mjs';
 import { MEDIA_SERVICES } from './node-media.mjs';
-import { QX_INTERNATIONAL_SITE, QX_SERVICES } from './qx-routing.mjs';
+import { QX_GLOBAL_PROVIDER, QX_INTERNATIONAL_SITE, QX_SERVICES } from './qx-routing.mjs';
 import { REGIONS, regionOf } from './regions.mjs';
 import { toClashRule } from './routing-rules.mjs';
 
@@ -405,6 +405,8 @@ export function validateRouting(input = {}, preset = 'smart') {
     (PRESET_SERVICES[preset] ?? []).flatMap(({ id }) => {
       const target = services?.[id];
       if (target == null || target === '') return [];
+      if (compact && id === 'global' && target === 'proxy')
+        throw new AppError('全球加速需要选择地区组、手动选择或自动选择');
       if (!validTarget(target)) throw new AppError('服务默认线路无效');
       return [[id, target]];
     }),
@@ -429,7 +431,7 @@ export function explainDomain(rules, input) {
   const unresolved = [];
   for (const rule of rules) {
     const [type, value, target] = rule.split(',');
-    if (type === 'GEOSITE' || type === 'GEOIP') unresolved.push(type);
+    if (['GEOSITE', 'GEOIP', 'RULE-SET'].includes(type)) unresolved.push(type);
     if (
       (type === 'DOMAIN' && value === hostname) ||
       (type === 'DOMAIN-SUFFIX' && (value === hostname || hostname.endsWith(`.${value}`))) ||
@@ -472,7 +474,7 @@ function chinaRules() {
   ];
 }
 
-function clashConfiguration(nodes, groups, rules) {
+function clashConfiguration(nodes, groups, rules, providers) {
   return {
     'mixed-port': 7890,
     'allow-lan': false,
@@ -482,35 +484,43 @@ function clashConfiguration(nodes, groups, rules) {
     profile: { 'store-selected': true },
     proxies: nodes,
     'proxy-groups': groups,
+    ...(providers && { 'rule-providers': providers }),
     rules: rules.map(toClashRule),
   };
 }
 
 function buildCityClash(nodes, routing, locations) {
   const { groups, destination } = buildCityGroups(nodes, routing, locations, testGroup);
-  const auto = destination('auto');
+  const proxy = destination('proxy');
   const usGroup = groups.find(({ name }) => name === destination('US'));
   const priority = QX_SERVICES.flatMap((service) => {
     if (service.id === 'googleVoice') {
-      return serviceRules(service, usGroup?.proxies[0] === 'REJECT' ? auto : destination('US'));
+      return serviceRules(service, usGroup?.proxies[0] === 'REJECT' ? proxy : destination('US'));
     }
     return service.id === 'speedtest' ? serviceRules(service, 'DIRECT') : [];
   });
   const vendors = QX_SERVICES.filter(({ id }) => ['apple', 'microsoft'].includes(id));
+  const generalServices = QX_SERVICES.filter(({ id }) => ['google', 'social'].includes(id));
   const rules = [
     ...PRIVATE_RULES,
     ...ruleExceptions(routing, destination),
     ...priority,
     ...CITY_SERVICE_DEFINITIONS.flatMap((service) => serviceRules(service, service.name)),
     ...vendors.flatMap((service) => serviceRules(service, 'DIRECT')),
-    ...TELEGRAM_RANGES.map((range) => networkRule(range, auto)),
-    { kind: 'geosite', value: 'telegram', target: auto },
+    ...generalServices.flatMap((service) => serviceRules(service, proxy)),
+    ...serviceRules(
+      SMART_SERVICES.find(({ id }) => id === 'telegram'),
+      proxy,
+    ),
+    ...TELEGRAM_RANGES.map((range) => networkRule(range, proxy)),
+    { kind: 'geosite', value: 'telegram', target: proxy },
+    { kind: 'ruleSet', value: 'global', target: proxy },
     ...chinaRules(),
-    { kind: 'geosite', value: QX_INTERNATIONAL_SITE, target: auto },
+    { kind: 'geosite', value: QX_INTERNATIONAL_SITE, target: proxy },
     { kind: 'geoip', value: 'CN', target: 'DIRECT' },
     { kind: 'fallback', target: CITY_SERVICE_DEFINITIONS.find(({ id }) => id === 'final').name },
   ];
-  return clashConfiguration(nodes, groups, rules);
+  return clashConfiguration(nodes, groups, rules, { global: QX_GLOBAL_PROVIDER });
 }
 
 export function buildClash(

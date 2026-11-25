@@ -123,7 +123,7 @@ export function publicationHistory(profile) {
 }
 
 export function domainResult(result) {
-  return `${escape(result.hostname)} → ${escape(result.target || '没有匹配')} · ${escape(result.rule ?? '')}${result.unresolved?.length ? '<br>实际结果还取决于客户端的 GeoSite、GeoIP 数据与解析地址。' : ''}`;
+  return `${escape(result.hostname)} → ${escape(result.target || '没有匹配')} · ${escape(result.rule ?? '')}${result.unresolved?.length ? '<br>实际结果还取决于客户端的规则列表、GeoSite、GeoIP 数据与解析地址。' : ''}`;
 }
 
 export function sharesPage(state) {

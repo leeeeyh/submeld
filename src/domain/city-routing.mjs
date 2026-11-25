@@ -3,6 +3,7 @@ import { QX_SERVICES } from './qx-routing.mjs';
 
 const MANUAL = '手动选择';
 const AUTOMATIC = '自动选择';
+const GLOBAL_ACCELERATION = '全球加速';
 const COUNTRIES = [
   ['US', '美国'],
   ['SG', '新加坡'],
@@ -13,12 +14,14 @@ const COUNTRIES = [
 ];
 const AI_COUNTRIES = ['US', 'JP'];
 const TARGET_NAMES = new Map([
+  ['proxy', GLOBAL_ACCELERATION],
   ['select', MANUAL],
   ['auto', AUTOMATIC],
   ['direct', 'DIRECT'],
   ...COUNTRIES,
 ]);
 export const CITY_TARGETS = [
+  ['proxy', GLOBAL_ACCELERATION],
   ['select', MANUAL],
   ['auto', AUTOMATIC],
   ['direct', '直连'],
@@ -33,6 +36,7 @@ const { name: tiktok, domains: tiktokDomains, geosites: tiktokSites } = sourceRu
 const { name: github, domains: githubDomains, geosites: githubSites } = sourceRules.get('github');
 
 export const CITY_SERVICE_DEFINITIONS = [
+  { id: 'global', name: GLOBAL_ACCELERATION, domains: [], geosites: [] },
   {
     id: 'ai',
     name: 'AI 服务',
@@ -146,12 +150,16 @@ export function buildCityGroups(nodes, routing = {}, locations = new Map(), test
       countryGroups.some((country) => country.code === code && country.populated),
     ).map((code) => countries.get(code).name),
   ];
-  const destination = (id) => TARGET_NAMES.get(id) ?? AUTOMATIC;
+  const destination = (id) => TARGET_NAMES.get(id) ?? GLOBAL_ACCELERATION;
   const commonChoices = [AUTOMATIC, MANUAL, ...COUNTRIES.map(([, name]) => name)];
   const services = CITY_SERVICE_DEFINITIONS.map(({ id, name }) => {
     const suggested = id === 'ai' ? aiChoices : id === 'final' ? ['DIRECT'] : [];
     const override = routing.services?.[id];
-    const choices = [...suggested, ...commonChoices];
+    const choices = [
+      ...suggested,
+      ...(id === 'global' ? [] : [GLOBAL_ACCELERATION]),
+      ...commonChoices,
+    ];
     if (override) choices.unshift(destination(override));
     return select(name, [...new Set(choices)]);
   });

@@ -227,3 +227,24 @@ test('service filters only retain existing fully matching selection groups after
   assert.deepEqual(filtered[6].proxies, ['REJECT']);
   assert.deepEqual(summarizeGroupMembers(filtered, metadata).get('任天堂'), ['A', 'B']);
 });
+
+test('service filters use the effective membership of the upstream global selector', () => {
+  const groups = [
+    select('手动选择', ['A', 'B']),
+    select('日本', ['A']),
+    select('全球加速', ['手动选择', '日本']),
+    select('GitHub', ['全球加速']),
+  ];
+  const metadata = new Map([
+    ['A', { countryCode: 'JP' }],
+    ['B', { countryCode: 'US' }],
+  ]);
+  const filters = validateGroupFilters({
+    全球加速: filter('all', [['country', 'JP']]),
+    GitHub: filter('all', [['country', 'JP']]),
+  });
+  const result = filterProxyGroups(groups, filters, metadata, new Set(['全球加速', 'GitHub']));
+  assert.deepEqual(result[2].proxies, ['日本']);
+  assert.deepEqual(result[3].proxies, ['全球加速']);
+  assert.deepEqual(summarizeGroupMembers(result, metadata).get('GitHub'), ['A']);
+});

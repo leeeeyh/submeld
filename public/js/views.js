@@ -312,6 +312,7 @@ function groupPreview(preview, canFilter) {
 }
 
 const RULE_LABELS = {
+  ruleSet: '规则列表',
   domain: '精确域名',
   domainSuffix: '域名及子域名',
   domainKeyword: '域名关键词',

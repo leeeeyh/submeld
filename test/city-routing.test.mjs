@@ -39,13 +39,15 @@ test('city preset creates fixed groups, with an explicit reject when a region is
   for (const name of CITY_SERVICE_GROUPS) {
     assert.deepEqual(
       groups.get(name).proxies,
-      name === '漏网之鱼' ? ['DIRECT', ...routes] : routes,
+      name === '全球加速'
+        ? routes
+        : [...(name === '漏网之鱼' ? ['DIRECT'] : []), '全球加速', ...routes],
     );
   }
   assert.deepEqual([...groups.keys()].slice(0, routes.length).sort(), [...routes].sort());
   assert.deepEqual(
     CITY_TARGETS.map(([id]) => id),
-    ['select', 'auto', 'direct', 'US', 'SG', 'JP', 'TW', 'HK', 'other'],
+    ['proxy', 'select', 'auto', 'direct', 'US', 'SG', 'JP', 'TW', 'HK', 'other'],
   );
   assert.equal(destination('select'), '手动选择');
   assert.equal(destination('direct'), 'DIRECT');
@@ -87,7 +89,7 @@ test('country and city groups use observed exits and put unmeasured labels in ot
     tokyo,
     '美国',
     '日本',
-    '自动选择',
+    '全球加速',
   ]);
 });
 
@@ -100,7 +102,7 @@ test('service overrides come first and the default AI route falls back to a popu
     ]),
   );
   const basic = fixture(names, {}, locations).groups;
-  assert.deepEqual(basic.get('AI 服务').proxies.slice(0, 3), ['美国', '日本', '自动选择']);
+  assert.deepEqual(basic.get('AI 服务').proxies.slice(0, 3), ['美国', '日本', '全球加速']);
   assert.equal(fixture(names.slice(1), {}, locations).groups.get('AI 服务').proxies[0], '日本');
 
   const { groups } = fixture(
@@ -121,7 +123,7 @@ test('service overrides come first and the default AI route falls back to a popu
 
 test('dedicated services precede the aggregated streaming rule definitions', () => {
   const ids = CITY_SERVICE_DEFINITIONS.map(({ id }) => id);
-  assert.deepEqual(ids, ['ai', 'tiktok', 'github', 'media', 'nintendo', 'final']);
+  assert.deepEqual(ids, ['global', 'ai', 'tiktok', 'github', 'media', 'nintendo', 'final']);
   const media = CITY_SERVICE_DEFINITIONS.find(({ id }) => id === 'media');
   for (const domain of [
     'youtube.com',
@@ -136,6 +138,40 @@ test('dedicated services precede the aggregated streaming rule definitions', () 
     assert.ok(media.geosites.includes(site), site);
   }
   assert.equal(media.domains.includes('tiktok.com'), false);
+});
+
+test('global routing follows dedicated policies and leaves unmatched traffic to the final selector', () => {
+  const clash = buildClash([{ name: 'Unknown exit' }], 'qx-regions');
+  const groups = new Map(clash['proxy-groups'].map((group) => [group.name, group]));
+  assert.equal(groups.get('全球加速').proxies[0], '自动选择');
+  assert.equal(groups.get('全球加速').proxies.includes('全球加速'), false);
+  const globalIndex = clash.rules.indexOf('RULE-SET,global,全球加速');
+  const broadIndex = clash.rules.indexOf('GEOSITE,geolocation-!cn,全球加速');
+  const chinaIndex = clash.rules.indexOf('GEOIP,CN,DIRECT');
+  assert.ok(globalIndex > 0 && broadIndex > globalIndex && chinaIndex > broadIndex);
+  for (const [domain, target] of [
+    ['chatgpt.com', 'AI 服务'],
+    ['github.com', 'GitHub'],
+    ['netflix.com', '流媒体'],
+    ['tiktok.com', 'TikTok'],
+    ['accounts.nintendo.com', '任天堂'],
+    ['telegram.org', '全球加速'],
+  ]) {
+    const match = explainDomain(clash.rules, domain);
+    assert.equal(match.target, target, domain);
+    assert.ok(clash.rules.indexOf(match.rule) < globalIndex);
+  }
+  const unknown = explainDomain(clash.rules, 'unclassified.example');
+  assert.equal(unknown.target, '漏网之鱼');
+  assert.ok(unknown.unresolved.includes('RULE-SET'));
+  assert.equal(explainDomain(clash.rules, 'qq.com').target, 'DIRECT');
+  assert.equal(clash.rules.at(-1), 'MATCH,漏网之鱼');
+  assert.equal(clash['rule-providers'].global.behavior, 'classical');
+  assert.equal(clash['rule-providers'].global.format, 'text');
+  assert.throws(
+    () => validateRouting({ services: { global: 'proxy' } }, 'qx-regions'),
+    /全球加速需要选择/,
+  );
 });
 
 test('Nintendo account and Switch network rules select their policy ahead of broad routing', () => {

@@ -221,11 +221,11 @@ export function filterProxyGroups(groups, filters, metadata = new Map(), groupSe
   });
   if (!groupSelection?.size) return filtered;
 
-  const members = summarizeGroupMembers(filtered, metadata);
-  return filtered.map((group) => {
-    if (!groupSelection.has(group.name) || !configured(group.name)) return group;
+  for (const [index, group] of filtered.entries()) {
+    if (!groupSelection.has(group.name) || !configured(group.name)) continue;
+    const members = summarizeGroupMembers(filtered, metadata);
     const eligible = (name) => {
-      if (groupSelection.has(name)) return false;
+      if (name === group.name) return false;
       const nodes = members.get(name);
       return (
         nodes?.length && nodes.every((node) => matchesNode(filters[group.name], metadata, node))
@@ -236,6 +236,7 @@ export function filterProxyGroups(groups, filters, metadata = new Map(), groupSe
     const proxies = selected.length
       ? group.proxies.filter((name) => name === 'DIRECT' || selected.includes(name))
       : ['REJECT'];
-    return { ...group, proxies };
-  });
+    filtered[index] = { ...group, proxies };
+  }
+  return filtered;
 }

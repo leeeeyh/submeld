@@ -6,6 +6,7 @@ const clashKinds = {
   network6: 'IP-CIDR6',
   geoip: 'GEOIP',
   geosite: 'GEOSITE',
+  ruleSet: 'RULE-SET',
   fallback: 'MATCH',
 };
 const neutralKinds = new Map(Object.entries(clashKinds).map(([kind, token]) => [token, kind]));

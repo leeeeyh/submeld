@@ -139,10 +139,10 @@ function serviceRoutingFields(routing, preset, values) {
   const services = routing.servicesByPreset?.[preset] ?? routing.services;
   const targets = [['', '沿用预设'], ...routingTargets(routing, preset)];
   return services
-    .map(
-      ([id, label]) =>
-        `<label>${escape(label)}默认线路<select name="route-${escape(id)}" data-route-service="${escape(id)}">${options(targets, values.get(id) ?? '')}</select></label>`,
-    )
+    .map(([id, label]) => {
+      const choices = id === 'global' ? targets.filter(([target]) => target !== 'proxy') : targets;
+      return `<label>${escape(label)}默认线路<select name="route-${escape(id)}" data-route-service="${escape(id)}">${options(choices, values.get(id) ?? '')}</select></label>`;
+    })
     .join('');
 }
 

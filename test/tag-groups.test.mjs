@@ -170,7 +170,7 @@ test('the default city profile names measured exits and applies group changes on
   const original = (await profiles.render(profiles.get('default'))).text;
   const published = await profiles.preview('default');
   const first = published.nodeDetails.find(({ tags }) => tags.includes('专用标记')).name;
-  assert.match(first, /^A-美国-0[12]$/);
+  assert.equal(first, 'A-美国-凤凰城');
   assert.ok(published.nodeDetails.some(({ name }) => name === 'A-出口地区未确认'));
   assert.equal(published.groups.find(({ name }) => name === '美国 · 凤凰城').members.length, 2);
   assert.equal(published.rules.at(-1).kind, 'fallback');
