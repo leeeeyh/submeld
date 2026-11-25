@@ -1,6 +1,8 @@
 import { STREAMING_SERVICES } from './node-tags.js';
 import { escape, icon, routeLabel } from './views.js';
 
+const serviceRoutingDrafts = new WeakMap();
+
 function selected(current, value) {
   return current === value ? ' selected' : '';
 }
@@ -112,16 +114,28 @@ function tagGroupFields(group = {}) {
         )}</select></label>
         <label>手动标签<input name="tagGroupTag" value="${escape(group.tag)}" maxlength="40" placeholder="不限"${enabled ? '' : ' disabled'}></label>
       </div>
-      <label class="check"><input type="checkbox" name="tagGroupMedia"${checked(group.useForMedia)}${enabled ? '' : ' disabled'}> 作为智能分流的流媒体默认线路</label>
+      <label class="check"><input type="checkbox" name="tagGroupMedia"${checked(group.useForMedia)}${enabled ? '' : ' disabled'}> 作为流媒体默认线路</label>
       <small>填写的条件须同时满足。先预览匹配结果，有匹配节点时才可发布。</small>
     </div>
   </div></details>`;
 }
 
+function serviceRoutingFields(routing, preset, values) {
+  const services = routing.servicesByPreset?.[preset] ?? routing.services;
+  const targets = [['', '沿用预设'], ...routing.targets];
+  return services
+    .map(
+      ([id, label]) =>
+        `<label>${escape(label)}默认线路<select name="route-${escape(id)}" data-route-service="${escape(id)}">${options(targets, values.get(id) ?? '')}</select></label>`,
+    )
+    .join('');
+}
+
 function routingFields(data, state) {
   const routing = data.routing ?? {};
+  const routes = new Map(Object.entries(routing.services ?? {}));
   return `<details class="field-details"><summary>自定义分流</summary><div class="fields">
-    <div class="fields two">${state.routing.services.map(([id, label]) => `<label>${escape(label)}默认线路<select name="route-${id}">${options(state.routing.targets, routing.services?.[id] || 'proxy')}</select></label>`).join('')}</div>
+    <div class="fields two" data-route-services>${serviceRoutingFields(state.routing, data.preset || 'smart', routes)}</div>
     <label class="check"><input type="checkbox" name="failover"${checked(routing.failover)}> 加入故障切换组</label>
     <label class="check"><input type="checkbox" name="limitRegions"${checked(Boolean(routing.regions))}> 限定地区组</label>
     <div class="choice-list" data-if="region-options"${routing.regions ? '' : ' hidden'}>
@@ -285,6 +299,10 @@ export function drawEditor(dialog, kind, id, data, state) {
       <button class="button primary" type="submit">${icon('check')} ${kind === 'profile' && id ? '保存草稿' : `保存${!id && kind === 'source' ? '并刷新' : ''}`}</button></div>
     </div>
   </form>`;
+  if (kind === 'profile') {
+    const form = dialog.querySelector('form');
+    serviceRoutingDrafts.set(form, new Map(Object.entries(data.routing?.services ?? {})));
+  }
   dialog.showModal();
   dialog.querySelector('input:not([type="checkbox"]),textarea,select')?.focus();
 }
@@ -303,10 +321,14 @@ export function serializeEditor(form) {
     payload.target ??= 'mihomo';
     payload.sources = values.has('all') ? null : values.getAll('sources');
     payload.regions = values.has('regions');
+    const services = {};
+    for (const select of form.querySelectorAll('[data-route-service]')) {
+      const value = values.get(select.name);
+      if (value) services[select.dataset.routeService] = value;
+      delete payload[select.name];
+    }
     payload.routing = {
-      services: Object.fromEntries(
-        ['ai', 'telegram', 'media'].map((key) => [key, values.get(`route-${key}`)]),
-      ),
+      services,
       failover: values.has('failover'),
       regions: values.has('limitRegions') ? values.getAll('regionIds') : null,
       exceptions: [...form.querySelectorAll('[data-exception]')].map((row) => ({
@@ -361,9 +383,16 @@ export function changeEditor(event, state) {
   if (!form) return;
   if (input.matches('[data-step-type]'))
     input.closest('.pipeline-row').outerHTML = operationRow({ type: input.value }, state);
-  if (input.name === 'preset')
+  if (input.name === 'preset') {
     form.querySelector('[data-preset]').textContent =
       state.presets.find(({ id }) => id === input.value)?.description || '';
+    const routes = serviceRoutingDrafts.get(form);
+    const fields = form.querySelector('[data-route-services]');
+    for (const select of fields.querySelectorAll('[data-route-service]')) {
+      routes.set(select.dataset.routeService, select.value);
+    }
+    fields.innerHTML = serviceRoutingFields(state.routing, input.value, routes);
+  }
   if (input.name === 'all') form.querySelector('[data-if="sources"]').hidden = input.checked;
   if (input.name === 'limitRegions')
     form.querySelector('[data-if="region-options"]').hidden = !input.checked;

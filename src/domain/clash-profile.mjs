@@ -2,6 +2,7 @@ import { stringify } from 'yaml';
 import { AppError } from './errors.mjs';
 import { canonicalValue } from './node-identity.mjs';
 import { MEDIA_SERVICES } from './node-media.mjs';
+import { QX_INTERNATIONAL_SITE, QX_SERVICES } from './qx-routing.mjs';
 import { REGIONS, regionOf } from './regions.mjs';
 
 export const PRESETS = [
@@ -10,6 +11,12 @@ export const PRESETS = [
     label: '智能分流',
     description: '国内直连，海外代理。AI、Telegram 和流媒体可单独选节点。',
   },
+  {
+    id: 'qx',
+    label: 'QX 风格分流',
+    description:
+      '按服务分组，Apple、Microsoft 与测速默认直连。已识别的国际流量走代理，未匹配流量默认直连。',
+  },
   { id: 'proxy', label: '代理优先', description: '局域网直连，其余流量统一交给代理组。' },
 ];
 
@@ -17,11 +24,6 @@ const AUTO = '自动测速';
 const SELECT = '节点选择';
 const OVERSEAS = '海外代理';
 const FAILOVER = '故障切换';
-export const ROUTING_SERVICES = [
-  ['ai', 'AI 服务'],
-  ['telegram', 'Telegram'],
-  ['media', '流媒体'],
-];
 export const ROUTING_TARGETS = [
   ['proxy', OVERSEAS],
   ['select', SELECT],
@@ -30,10 +32,12 @@ export const ROUTING_TARGETS = [
   ['direct', '直连'],
   ...REGIONS.map(({ code, name }) => [code, name]),
 ];
-const SERVICE_RULES = [
-  [
-    'AI 服务',
-    [
+const SMART_SERVICES = [
+  {
+    id: 'ai',
+    name: 'AI 服务',
+    defaultTarget: 'proxy',
+    domains: [
       'openai.com',
       'chatgpt.com',
       'oaistatic.com',
@@ -43,14 +47,25 @@ const SERVICE_RULES = [
       'gemini.google.com',
       'generativelanguage.googleapis.com',
     ],
-  ],
-  [
-    'Telegram',
-    ['telegram.org', 'telegram.me', 't.me', 'telegra.ph', 'tdesktop.com', 'telegram-cdn.org'],
-  ],
-  [
-    '流媒体',
-    [
+  },
+  {
+    id: 'telegram',
+    name: 'Telegram',
+    defaultTarget: 'proxy',
+    domains: [
+      'telegram.org',
+      'telegram.me',
+      't.me',
+      'telegra.ph',
+      'tdesktop.com',
+      'telegram-cdn.org',
+    ],
+  },
+  {
+    id: 'media',
+    name: '流媒体',
+    defaultTarget: 'proxy',
+    domains: [
       'youtube.com',
       'youtu.be',
       'googlevideo.com',
@@ -64,8 +79,25 @@ const SERVICE_RULES = [
       'scdn.co',
       'twitch.tv',
     ],
-  ],
+  },
 ];
+const PRESET_SERVICES = {
+  smart: SMART_SERVICES,
+  proxy: [],
+  qx: [
+    { ...SMART_SERVICES[0], geosites: ['category-ai-!cn'] },
+    { ...SMART_SERVICES[1], geosites: ['telegram'] },
+    ...QX_SERVICES,
+  ],
+};
+export const ROUTING_SERVICES_BY_PRESET = Object.fromEntries(
+  Object.entries(PRESET_SERVICES).map(([preset, services]) => [
+    preset,
+    services.map(({ id, name }) => [id, name]),
+  ]),
+);
+export const ROUTING_SERVICES = ROUTING_SERVICES_BY_PRESET.smart;
+const STREAMING_GROUPS = new Set(['youtube', 'netflix', 'disney', 'tiktok', 'spotify', 'media']);
 const RESERVED = new Set([
   'DIRECT',
   'REJECT',
@@ -78,8 +110,12 @@ const RESERVED = new Set([
   SELECT,
   OVERSEAS,
   FAILOVER,
-  ...SERVICE_RULES.map(([name]) => name),
+  ...SMART_SERVICES.map(({ name }) => name),
 ]);
+
+function reservedForPreset(preset) {
+  return new Set([...RESERVED, ...(PRESET_SERVICES[preset] ?? []).map(({ name }) => name)]);
+}
 const PRIVATE_RULES = [
   'DOMAIN-SUFFIX,localhost,DIRECT',
   'DOMAIN-SUFFIX,local,DIRECT',
@@ -177,8 +213,8 @@ function resolveDialers(nodes, aliases, earlier) {
     });
 }
 
-export function mergeNodes(batches) {
-  const used = new Set(RESERVED);
+export function mergeNodes(batches, preset) {
+  const used = reservedForPreset(preset);
   const identity = new Map();
   const available = new Set();
   const merged = [];
@@ -245,7 +281,7 @@ export function normalizeDomain(input) {
   }
 }
 
-function validateTagGroup(value) {
+function validateTagGroup(value, preset) {
   if (value == null) return null;
   if (typeof value !== 'object' || Array.isArray(value)) {
     throw new AppError('标签策略组配置无效');
@@ -254,7 +290,10 @@ function validateTagGroup(value) {
   if (!name || name.length > 80 || /[,\x00-\x1f\x7f]/u.test(name)) {
     throw new AppError('策略组名称应为 1 至 80 个字符，不能包含逗号或控制字符');
   }
-  const reserved = [...RESERVED, ...REGIONS.map(({ flag, name }) => `${flag} ${name}测速`)];
+  const reserved = [
+    ...reservedForPreset(preset),
+    ...REGIONS.map(({ flag, name }) => `${flag} ${name}测速`),
+  ];
   if (reserved.some((item) => item.toLowerCase() === name.toLowerCase())) {
     throw new AppError('标签策略组名称与现有策略组重名');
   }
@@ -318,7 +357,7 @@ export function matchesTagGroup(group, attributes) {
   );
 }
 
-export function validateRouting(input = {}) {
+export function validateRouting(input = {}, preset = 'smart') {
   const {
     services = {},
     regions = null,
@@ -326,7 +365,7 @@ export function validateRouting(input = {}) {
     exceptions = [],
     tagGroup: inputGroup,
   } = input ?? {};
-  const tagGroup = validateTagGroup(inputGroup);
+  const tagGroup = validateTagGroup(inputGroup, preset);
   const validTarget = (target) => ROUTING_TARGETS.some(([value]) => value === target);
   if (
     regions !== null &&
@@ -337,15 +376,16 @@ export function validateRouting(input = {}) {
   }
   if (!Array.isArray(exceptions) || exceptions.length > 100)
     throw new AppError('最多可以设置 100 条域名例外');
-  const defaults = Object.fromEntries(
-    ROUTING_SERVICES.map(([id]) => {
-      const target = services?.[id] ?? 'proxy';
+  const overrides = Object.fromEntries(
+    (PRESET_SERVICES[preset] ?? []).flatMap(({ id }) => {
+      const target = services?.[id];
+      if (target == null || target === '') return [];
       if (!validTarget(target)) throw new AppError('服务默认线路无效');
-      return [id, target];
+      return [[id, target]];
     }),
   );
   return {
-    services: defaults,
+    services: overrides,
     regions: regions && [...new Set(regions)],
     failover: Boolean(failover),
     ...(tagGroup && { tagGroup }),
@@ -379,7 +419,8 @@ export function explainDomain(rules, input) {
 export function buildClash(nodes, preset, { regions = true, routing = {}, taggedNodes = [] } = {}) {
   const targets = nodes.map(({ name }) => name);
   const regional = new Map();
-  const occupied = new Set([...targets, ...RESERVED]);
+  const reserved = reservedForPreset(preset);
+  const occupied = new Set([...targets, ...reserved]);
   if (regions) {
     for (const node of nodes) {
       const region = regionOf(node.name);
@@ -418,7 +459,16 @@ export function buildClash(nodes, preset, { regions = true, routing = {}, tagged
     const name = region && `${region.flag} ${region.name}测速`;
     return regional.has(name) ? name : OVERSEAS;
   };
-  const smart = preset === 'smart';
+  const services = PRESET_SERVICES[preset] ?? [];
+  const defaultFor = ({ id, defaultTarget }) => {
+    const useTag =
+      tagGroup &&
+      group.useForMedia &&
+      (preset === 'qx'
+        ? STREAMING_GROUPS.has(id) && (!group.service || group.service === id)
+        : id === 'media');
+    return useTag ? tagGroup.name : destination(routing.services?.[id] ?? defaultTarget);
+  };
   const groups = [
     { name: SELECT, type: 'select', proxies: selectors },
     testGroup(AUTO, targets),
@@ -428,43 +478,34 @@ export function buildClash(nodes, preset, { regions = true, routing = {}, tagged
     ...Array.from(regional, ([region, proxies]) => testGroup(region, proxies)),
     ...(tagGroup ? [tagGroup] : []),
     { name: OVERSEAS, type: 'select', proxies: [SELECT, ...selectors] },
-    ...(smart
-      ? SERVICE_RULES.map(([name], index) => ({
-          name,
-          type: 'select',
-          proxies: [
-            ...new Set([
-              ROUTING_SERVICES[index][0] === 'media' && tagGroup && group.useForMedia
-                ? tagGroup.name
-                : destination(routing.services?.[ROUTING_SERVICES[index][0]]),
-              OVERSEAS,
-              SELECT,
-              ...selectors,
-              'DIRECT',
-            ]),
-          ],
-        }))
-      : []),
+    ...services.map((service) => ({
+      name: service.name,
+      type: 'select',
+      proxies: [...new Set([defaultFor(service), OVERSEAS, SELECT, ...selectors, 'DIRECT'])],
+    })),
   ];
+  const final = services.find(({ id }) => id === 'final')?.name ?? OVERSEAS;
   const rules = [
     ...PRIVATE_RULES,
     ...(routing.exceptions ?? []).map(
       ({ match, domain, target }) =>
         `${match === 'exact' ? 'DOMAIN' : 'DOMAIN-SUFFIX'},${domain},${destination(target)}`,
     ),
-    ...(smart
+    ...(services.length
       ? [
-          ...SERVICE_RULES.flatMap(([group, domains]) =>
-            domains.map((domain) => `DOMAIN-SUFFIX,${domain},${group}`),
-          ),
+          ...services.flatMap(({ name, domains, geosites = [] }) => [
+            ...domains.map((domain) => `DOMAIN-SUFFIX,${domain},${name}`),
+            ...geosites.map((category) => `GEOSITE,${category},${name}`),
+          ]),
           ...TELEGRAM_RANGES,
           'DOMAIN-SUFFIX,cn,DIRECT',
           ...DOMAIN_NAMES.map((name) => `DOMAIN-SUFFIX,${name},DIRECT`),
           'GEOSITE,cn,DIRECT',
+          ...(preset === 'qx' ? [`GEOSITE,${QX_INTERNATIONAL_SITE},${OVERSEAS}`] : []),
           'GEOIP,CN,DIRECT',
         ]
       : []),
-    `MATCH,${OVERSEAS}`,
+    `MATCH,${final}`,
   ];
 
   return {

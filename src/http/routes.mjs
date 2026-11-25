@@ -1,6 +1,12 @@
 import { AppError } from '../domain/errors.mjs';
 import { OPERATIONS } from '../domain/processors.mjs';
-import { PRESETS, ROUTING_SERVICES, ROUTING_TARGETS, yamlText } from '../domain/clash-profile.mjs';
+import {
+  PRESETS,
+  ROUTING_SERVICES,
+  ROUTING_SERVICES_BY_PRESET,
+  ROUTING_TARGETS,
+  yamlText,
+} from '../domain/clash-profile.mjs';
 import { REGIONS } from '../domain/regions.mjs';
 import { parseSubscription } from '../domain/parse-nodes.mjs';
 import { artifact, json, jsonBody } from './responses.mjs';
@@ -75,6 +81,7 @@ export function createRoutes({
       operations: OPERATIONS,
       routing: {
         services: ROUTING_SERVICES,
+        servicesByPreset: ROUTING_SERVICES_BY_PRESET,
         targets: ROUTING_TARGETS,
         regions: REGIONS.map(({ code, name }) => [code, name]),
       },

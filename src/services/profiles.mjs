@@ -68,18 +68,19 @@ export function profileService({
     if (!Array.isArray(moduleIds) || moduleIds.length > 20)
       throw new AppError('最多选择 20 个处理模块');
     for (const id of moduleIds) store.get('module', id);
-    const routing = validateRouting(body.routing);
+    const preset = choice(
+      body.preset ?? 'smart',
+      PRESETS.map(({ id }) => id),
+      '分流策略',
+    );
+    const routing = validateRouting(body.routing, preset);
     if (routing.tagGroup && target !== 'mihomo') {
       throw new AppError('标签策略组适用于 Clash / Mihomo 完整配置');
     }
     return {
       name: requiredText(body.name, '配置名称', 100),
       target,
-      preset: choice(
-        body.preset ?? 'smart',
-        PRESETS.map(({ id }) => id),
-        '分流策略',
-      ),
+      preset,
       sources: selected && [...new Set(selected)],
       regions: body.regions !== false,
       routing,
@@ -122,6 +123,7 @@ export function profileService({
   async function materialize(config) {
     const selected = sourceRecords(config);
     const usable = selected.filter(({ snapshot }) => snapshot?.nodes?.length);
+    const preset = config.target === 'mihomo' ? config.preset : undefined;
     const group = config.target === 'mihomo' ? config.routing?.tagGroup : undefined;
     const batches = usable.map(({ id, config: source, snapshot }) => ({
       name: source.name,
@@ -133,7 +135,7 @@ export function profileService({
         : snapshot.nodes,
     }));
     const trace = [];
-    const merged = mergeNodes(batches);
+    const merged = mergeNodes(batches, preset);
     let nodes = await runPipeline(merged, config.pipeline ?? [], (step) => trace.push(step));
     if (config.moduleIds?.length && nodes.length) {
       if (!advanced) throw new AppError('处理模块服务不可用', 503);
@@ -143,7 +145,7 @@ export function profileService({
       nodes = await compatibility.process(yamlText({ proxies: nodes }), config.legacyPipeline);
       nodes = nodes.map(({ _subName, _subDisplayName, id, ...node }) => node);
     }
-    nodes = mergeNodes([{ name: config.name, nodes }]);
+    nodes = mergeNodes([{ name: config.name, nodes }], preset);
     const taggedNodes = group ? matchTaggedNodes(group, merged, nodes) : [];
     if (group) nodes = nodes.map(({ [ORIGIN]: origin, ...node }) => node);
     const clash =
@@ -421,7 +423,10 @@ export function profileService({
       const version = await released(profile);
       if (target === version.config.target) return version.artifact;
       const dataset = version.dataset ?? version.artifact;
-      const nodes = version.conversionNodes ?? parseSubscription(dataset.text).nodes;
+      let nodes = version.conversionNodes ?? parseSubscription(dataset.text).nodes;
+      if (target === 'mihomo' && version.config.preset === 'qx') {
+        nodes = mergeNodes([{ name: version.config.name, nodes }], 'qx');
+      }
       const clash =
         target === 'mihomo' ? buildClash(nodes, version.config.preset, version.config) : null;
       const plaintext = await buildArtifact({ nodes, clash, traffic: dataset.traffic }, target);
