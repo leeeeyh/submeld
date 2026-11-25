@@ -144,14 +144,14 @@ export function sharesPage(state) {
         : item.platform === 'clash'
           ? `Clash / Mihomo · ${item.includeConfig === false ? '仅节点' : '完整配置'}`
           : ITEM_LABELS[item.kind]
-    } · 已下载 ${item.usedCount} 次${item.maxUses ? ` / ${item.maxUses}` : ''}${item.expiresAt ? ` · 到期 ${timestamp(item.expiresAt)}` : ''}${item.ageRecipients ? ' · age 加密' : ''}</small></div>
+    } · ${escape((item.kind === 'file' ? state.files : state.profiles).find((resource) => resource.id === item.resource)?.name || '来源不可用')} · 已下载 ${item.usedCount} 次${item.maxUses ? ` / ${item.maxUses}` : ''}${item.expiresAt ? ` · 到期 ${timestamp(item.expiresAt)}` : ''}${item.ageRecipients ? ' · age 加密' : ''}</small></div>
     <div class="actions">${status(item.available ? '可访问' : '已停用或不可用', item.available ? 'positive' : 'neutral')}
     ${action('复制链接', 'copy', 'copy-share', item.id, '', !item.available)}${item.legacyPath ? action('复制旧地址', 'copy', 'copy-legacy-share', item.id, '', !item.available) : ''}
     ${action(item.enabled ? '停用' : '启用', 'power', 'toggle-share', item.id)}${action('编辑', 'pencil-simple', 'edit-share', item.id)}</div>
   </div>`,
           )
           .join('')}</div>`
-      : emptyState('link-simple', '还没有设备链接', '为设备创建默认订阅或文件的分享链接。')
+      : emptyState('link-simple', '还没有设备链接', '为设备选择导出配置或文件，创建独立分享链接。')
   }</section>`;
 }
 

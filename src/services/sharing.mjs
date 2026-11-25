@@ -107,7 +107,6 @@ export function sharingService({ store, profiles, files, now = Date.now }) {
     );
     let format;
     if (subscription) {
-      if (resource !== 'default') throw new AppError('新订阅分享使用默认配置');
       const platform = choice(fields.platform ?? 'clash', SHARE_PLATFORMS, '订阅平台');
       const previous = current?.config.platform === platform ? current.config.includeConfig : null;
       const includeConfig = body.includeConfig ?? previous ?? platform === 'clash';
@@ -191,8 +190,10 @@ export function sharingService({ store, profiles, files, now = Date.now }) {
     const shareTarget =
       config.platform === 'qx'
         ? 'QX'
-        : config.platform === 'clash' && config.includeConfig === false
-          ? 'yaml'
+        : config.platform === 'clash'
+          ? config.includeConfig === false
+            ? 'yaml'
+            : 'mihomo'
           : null;
     const target = legacyTarget || shareTarget;
     if (target && config.kind === 'profile' && target !== row.config.target) {

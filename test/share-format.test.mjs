@@ -15,7 +15,7 @@ async function listen(t, server) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-test('Clash and QX device links use only the default profile’s last published snapshot', async (t) => {
+test('Clash and QX device links preserve the default profile’s last published snapshot', async (t) => {
   const requests = [];
   const adapter = createServer(async (request, response) => {
     const body = [];
@@ -117,7 +117,7 @@ test('Clash and QX device links use only the default profile’s last published 
         platform: 'clash',
       })
     ).status,
-    400,
+    404,
   );
 
   const state = await admin('/api/state').then((res) => res.json());

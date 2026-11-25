@@ -336,18 +336,25 @@ function rulePreview(rules) {
   </details>`;
 }
 
-export function profiles(state, preview, history) {
-  const profile = state.profiles.find(({ id }) => id === 'default');
-  return `${heading('导出配置', '管理默认配置的策略组、分流和发布。')}
+export function profiles(state, preview, history, selectedId = 'default') {
+  const profile =
+    state.profiles.find(({ id }) => id === selectedId) ??
+    state.profiles.find(({ id }) => id === 'default');
+  const targetName = state.targets.find(([id]) => id === profile.target)?.[1] || profile.target;
+  return `${heading('导出配置', '为不同设备或用途保存配置，分别管理策略、来源和发布版本。', action('新建配置', 'plus', 'new-profile', '', 'primary'))}
+    <section class="panel profile-picker" aria-label="配置选择">
+      <label>当前配置<select data-profile-select aria-label="当前配置">${state.profiles.map((item) => `<option value="${escape(item.id)}"${item.id === profile.id ? ' selected' : ''}>${escape(item.name)}${item.id === 'default' ? ' · 默认' : ''}</option>`).join('')}</select></label>
+      <div class="actions">${action('复制为新配置', 'copy', 'copy-profile-config', profile.id)}${action('创建分享', 'link-simple', 'share-profile', profile.id, '', !profile.active)}</div>
+    </section>
     <section class="panel detail-panel">
-      <div class="panel-header"><div><h2>${escape(profile.name)}</h2><p>${profile.sources == null ? '包含所有启用的订阅' : `选定 ${profile.sources.length} 个订阅来源`}</p></div><div class="actions">
+      <div class="panel-header"><div><h2>${escape(profile.name)}</h2><p>${escape(targetName)} · ${profile.sources == null ? '包含所有启用的订阅' : `选定 ${profile.sources.length} 个订阅来源`}</p></div><div class="actions">
           ${action('编辑草稿', 'pencil-simple', 'edit-profile', profile.id)}
           ${action('复制链接', 'copy', 'copy-profile', profile.id, 'primary', !profile.active)}
         </div></div>
         ${history(profile)}
-        ${preview ? groupPreview(preview, Boolean(state.routing.groupFilterFields?.length)) : emptyState('file-code', '暂无草稿预览', '')}
+        ${preview ? groupPreview(preview, profile.target === 'mihomo' && Boolean(state.routing.groupFilterFields?.length)) : emptyState('file-code', '暂无草稿预览', '')}
         ${rulePreview(preview?.rules)}
-        ${profile.active ? `<form class="domain-check" id="domain-form" data-id="${escape(profile.id)}"><label>已发布配置的分流查询<input name="domain" placeholder="chatgpt.com" required spellcheck="false"></label><button type="submit" class="button">查询</button><p class="form-error" hidden role="alert"></p><div data-tool-result class="feature-result" hidden></div></form>` : ''}
+        ${profile.active && preview?.rules?.length ? `<form class="domain-check" id="domain-form" data-id="${escape(profile.id)}"><label>已发布配置的分流查询<input name="domain" placeholder="chatgpt.com" required spellcheck="false"></label><button type="submit" class="button">查询</button><p class="form-error" hidden role="alert"></p><div data-tool-result class="feature-result" hidden></div></form>` : ''}
         <div class="panel-end">${action('下载配置', 'download-simple', 'download-profile', profile.id, 'quiet', !profile.active)}
           ${action(profile.busy ? '正在校验' : '校验并发布', 'check', 'publish-profile', profile.id, profile.draft || profile.paused ? 'primary' : '', profile.busy)}
           ${action('重置分享链接', 'key', 'rotate-profile', profile.id, 'quiet')}</div>

@@ -27,7 +27,8 @@ const endpoints = {
 const pages = {
   overview: (state, preview) => views.overview(state, preview),
   'node-status': nodeStatusPage,
-  profiles: (state, preview) => views.profiles(state, preview, features.publicationHistory),
+  profiles: (state, preview) =>
+    views.profiles(state, preview, features.publicationHistory, selectedProfileId),
   home: views.home,
   files: views.files,
   sync: views.syncPage,
@@ -36,6 +37,7 @@ const pages = {
   advanced: features.advancedPage,
   activity: views.activity,
 };
+let selectedProfileId = new URL(location.href).searchParams.get('profile') || 'default';
 let state;
 let preview;
 let previewMessage = '';
@@ -61,6 +63,16 @@ function notify(message, style = 'success') {
   toastTimer = window.setTimeout(() => {
     toast.hidden = true;
   }, 4500);
+}
+
+function selectProfile(id) {
+  selectedProfileId = id;
+  profileMemberPages.clear();
+  profileNodes.clear();
+  const url = new URL(location.href);
+  if (id === 'default') url.searchParams.delete('profile');
+  else url.searchParams.set('profile', id);
+  window.history.replaceState(null, '', url);
 }
 
 function renderProfileGroup(name) {
@@ -141,10 +153,17 @@ async function load({ live = false } = {}) {
   let nextPreview = null;
   let nextError = '';
   if (['overview', 'profiles'].includes(page)) {
-    const profile = next.profiles.find(({ id }) => id === 'default');
+    const requested = page === 'profiles' ? selectedProfileId : 'default';
+    const profile =
+      next.profiles.find(({ id }) => id === requested) ??
+      next.profiles.find(({ id }) => id === 'default');
+    if (version !== loadVersion) return;
+    if (page === 'profiles' && profile.id !== selectedProfileId) selectProfile(profile.id);
     const draft = page === 'profiles' && (!profile.active || profile.draft);
     try {
-      nextPreview = await request(`/api/profiles/default/preview${draft ? '?draft=true' : ''}`);
+      nextPreview = await request(
+        `/api/profiles/${profile.id}/preview${draft ? '?draft=true' : ''}`,
+      );
     } catch (error) {
       nextError = error.message;
     }
@@ -333,8 +352,9 @@ const actions = {
     const group = preview?.groups?.find((item) => item.name === name);
     const fields = state.routing.groupFilterFields;
     if (!group || !fields?.length) return;
+    const profileId = selectedProfileId;
     openGroupFilter(editor, group, fields, async (filter) => {
-      await request('/api/profiles/default/group-filter', {
+      await request(`/api/profiles/${profileId}/group-filter`, {
         method: 'POST',
         body: { name, filter },
       });
@@ -343,6 +363,31 @@ const actions = {
       notify(filter ? '已保存筛选草稿' : '已清除筛选草稿');
       await load().catch((error) => notify(error.message, 'error'));
     });
+  },
+  async 'copy-profile-config'(id) {
+    const { id: copiedId } = await request(`/api/profiles/${id}/copy`, {
+      method: 'POST',
+      body: {},
+    });
+    selectProfile(copiedId);
+    await load();
+    const data = await request(`/api/profiles/${copiedId}`);
+    drawEditor(editor, 'profile', copiedId, data, state);
+    notify('副本已创建，可独立编辑并发布');
+  },
+  'share-profile'(id) {
+    const profile = state.profiles.find((item) => item.id === id);
+    drawEditor(
+      editor,
+      'share',
+      '',
+      {
+        resource: id,
+        platform: profile.target === 'QX' ? 'qx' : 'clash',
+        includeConfig: profile.target === 'mihomo',
+      },
+      state,
+    );
   },
   'close-editor': () => editor.close(),
   'copy-output': () => copy(editor.querySelector('.output').textContent, '已复制内容'),
@@ -536,6 +581,15 @@ document.addEventListener('click', async (event) => {
 document.addEventListener('change', async (event) => {
   const { target } = event;
   if (target.closest('#edit-form')) return changeEditor(event, state);
+  if (target.matches('[data-profile-select]')) {
+    selectProfile(target.value);
+    try {
+      await load();
+    } catch (error) {
+      notify(error.message, 'error');
+    }
+    return;
+  }
   if (target.form?.id === 'ippure-exit-form') {
     if (target.name === 'sourceId') return loadIpPureNodes(target.form);
     target.form.querySelector('[data-tool-result]').hidden = true;
@@ -729,7 +783,8 @@ document.addEventListener('submit', async (event) => {
       const { kind, id } = form.dataset;
       const path = `/api/${endpoints[kind]}${id ? `/${id}` : ''}`;
       const body = serializeEditor(form);
-      await request(path, { method: id ? 'PUT' : 'POST', body });
+      const saved = await request(path, { method: id ? 'PUT' : 'POST', body });
+      if (kind === 'profile') selectProfile(saved.id);
       if (kind === 'source' && id && body.enabled)
         await request(`${path}/refresh`, { method: 'POST' });
       editor.close();

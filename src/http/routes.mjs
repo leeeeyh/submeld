@@ -182,6 +182,10 @@ export function createRoutes({
       return json(response, { id: created.id }, 201);
     }
     if (!id || !ID.test(id)) throw new AppError('找不到此操作', 404);
+    if (kind === 'profile' && action === 'copy' && method === 'POST') {
+      const copied = profiles.copy(id, await jsonBody(request, 4096));
+      return json(response, { id: copied.id }, 201);
+    }
     if (!action) {
       if (method === 'GET') return json(response, store.get(kind, id).config);
       if (method === 'PUT') {
@@ -217,6 +221,12 @@ export function createRoutes({
           store.list('sync').some(({ config }) => config.resource === id)
         ) {
           throw new AppError('仍有同步任务使用此产物，请先调整任务');
+        }
+        if (
+          ['profile', 'file'].includes(kind) &&
+          store.list('share').some(({ config }) => config.kind === kind && config.resource === id)
+        ) {
+          throw new AppError('仍有分享链接使用此产物，请先调整或删除分享');
         }
         if (!store.remove(kind, id)) throw new AppError('找不到此记录', 404);
         if (kind === 'source') void profiles.publishForSource(id).catch(() => {});

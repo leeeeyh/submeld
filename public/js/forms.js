@@ -282,12 +282,16 @@ function shareFormatFields(data, state) {
   const full = !qx && data.includeConfig !== false;
   return `<label>分享内容<select name="kind">${options(
     [
-      ['profile', '默认订阅'],
+      ['profile', '导出配置'],
       ['file', '文件', !state.files.length],
     ],
     kind,
   )}</select></label>
-  <label data-if="share-file"${file ? '' : ' hidden'}>文件<select name="resource" required${file ? '' : ' disabled'}>${options(
+  <label data-if="share-profile"${file ? ' hidden' : ''}>导出配置<select name="resource" required${file ? ' disabled' : ''}>${options(
+    state.profiles.map(({ id, name }) => [id, name]),
+    data.resource || 'default',
+  )}</select></label>
+  <label data-if="share-file"${file ? '' : ' hidden'}>文件<select name="fileResource" required${file ? '' : ' disabled'}>${options(
     state.files.map(({ id, name }) => [id, name]),
     data.resource,
   )}</select></label>
@@ -388,9 +392,13 @@ export function serializeEditor(form) {
     payload.enabled = values.has('enabled');
     payload.expiresAt = payload.expiresAt ? new Date(payload.expiresAt).toISOString() : null;
     if (payload.kind === 'profile' && values.has('platform')) {
-      payload.resource = 'default';
+      payload.resource = values.get('resource');
       payload.includeConfig = values.has('includeConfig');
     }
+  }
+  if (form.dataset.kind === 'share' && values.has('fileResource')) {
+    payload.resource = values.get('fileResource');
+    delete payload.fileResource;
   }
   if (form.dataset.kind === 'profile') {
     payload.target ??= 'mihomo';
@@ -504,13 +512,15 @@ export function changeEditor(event, state) {
     form.querySelector('[data-if="mihomo"]').hidden = input.value !== 'mihomo';
   const shareFormat = form.querySelector('[data-if="share-subscription"]');
   if (shareFormat && ['kind', 'platform', 'includeConfig'].includes(input.name)) {
-    const { kind, resource, platform, includeConfig } = form.elements;
+    const { kind, resource, fileResource, platform, includeConfig } = form.elements;
     const file = kind.value === 'file';
     const qx = platform.value === 'qx';
     if (input === includeConfig) includeConfig.dataset.clashChecked = String(input.checked);
     shareFormat.hidden = file;
     form.querySelector('[data-if="share-file"]').hidden = !file;
-    resource.disabled = !file;
+    form.querySelector('[data-if="share-profile"]').hidden = file;
+    resource.disabled = file;
+    fileResource.disabled = !file;
     platform.disabled = file;
     includeConfig.disabled = file || qx;
     includeConfig.checked = !qx && includeConfig.dataset.clashChecked === 'true';

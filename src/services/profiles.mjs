@@ -580,6 +580,14 @@ export function profileService({
       return encryptArtifact(plaintext, version.config.ageRecipients);
     },
     create: (body) => store.create('profile', validate(body)),
+    copy(id, { name } = {}) {
+      const { config } = store.get('profile', id);
+      const names = new Set(store.list('profile').map(({ config }) => config.name));
+      const base = `${config.name.slice(0, 88)} 副本`;
+      let proposed = base;
+      for (let suffix = 2; names.has(proposed); suffix += 1) proposed = `${base} ${suffix}`;
+      return store.create('profile', validate({ ...config, name: name ?? proposed }));
+    },
     edit(id, body) {
       const previous = store.get('profile', id);
       return store.edit('profile', previous, validate(body, previous));
