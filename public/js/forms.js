@@ -168,6 +168,8 @@ function routingFields(data, state) {
 function sourceForm(data, state) {
   return `<label>订阅链接<textarea name="urls" rows="2" placeholder="https://provider.example/subscribe/…" spellcheck="false" autocomplete="off">${escape(data.urls?.join('\n'))}</textarea><small>可以填写多个链接，每行一个。</small></label>
     <div class="fields two"><label>名称 <small>可留空</small><input name="name" value="${escape(data.name)}" maxlength="100" placeholder="默认取自链接域名"></label>${routeSelect(data.route)}</div>
+    <label class="check"><input type="checkbox" name="hideFailedNodes"${checked(data.hideFailedNodes === true)}> 屏蔽失效节点</label>
+    <small>每次刷新先拉取全部节点并检测连通性，订阅链接会屏蔽本轮确认失败的节点。「节点状态」保留全部节点。需要服务端配置 Mihomo。</small>
     <details class="field-details" ${data.content ? 'open' : ''}><summary>本地内容与刷新设置</summary>
       <label>本地节点<textarea name="content" rows="4" spellcheck="false" placeholder="粘贴节点链接、Base64 或 Clash YAML">${escape(data.content)}</textarea></label>
       <div class="fields two"><label>User-Agent<input name="userAgent" value="${escape(data.userAgent || 'Clash.Meta')}" maxlength="200"></label>
@@ -370,7 +372,10 @@ export function serializeEditor(form) {
   const payload = Object.fromEntries(values);
   if (['source', 'profile'].includes(form.dataset.kind))
     payload.moduleIds = values.getAll('moduleIds');
-  if (form.dataset.kind === 'source') payload.enabled = values.has('enabled');
+  if (form.dataset.kind === 'source') {
+    payload.enabled = values.has('enabled');
+    payload.hideFailedNodes = values.has('hideFailedNodes');
+  }
   if (form.dataset.kind === 'share') {
     payload.enabled = values.has('enabled');
     payload.expiresAt = payload.expiresAt ? new Date(payload.expiresAt).toISOString() : null;

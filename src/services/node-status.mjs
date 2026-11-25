@@ -1,10 +1,12 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
 import { domainToASCII } from 'node:url';
 import { AppError } from '../domain/errors.mjs';
 import { canonicalValue, nodeConnectionKey } from '../domain/node-identity.mjs';
 import { MEDIA_CHECK_SERVICES } from '../domain/node-media.mjs';
 import { timeZoneName } from '../domain/time-zone.mjs';
+import { connectivityKey } from '../domain/source-export.mjs';
 import { isProbeSupported } from './exit-probe.mjs';
 import { MEDIA_PROBE_STATUSES } from './node-attributes.mjs';
 
@@ -489,7 +491,7 @@ export function nodeStatusService({
     for (const id of job.ids) setResult(id, 'queued');
     active = job;
     latest = job.info;
-    void work(job, supported, runNode, CONCURRENCY)
+    job.done = work(job, supported, runNode, CONCURRENCY)
       .then(() => {
         if (!job.controller.signal.aborted) finish(job, 'completed');
       })
@@ -497,6 +499,32 @@ export function nodeStatusService({
         active = null;
       });
     return { job: { ...job.info } };
+  }
+
+  async function checkSource(sourceId) {
+    while (!stopped && (active || mediaActive || updateActive || manualQuality)) await delay(100);
+    if (stopped || typeof probe !== 'function')
+      throw new AppError('节点检测服务未配置或不可用', 503);
+    const rows = scopedRows(index(), sourceId);
+    const supported = rows.some(({ info }) => info.supported);
+    if (supported) {
+      start({ sourceId });
+      const task = active;
+      await task.done;
+      if (task.info.status !== 'completed') throw new AppError('本轮连通检测未完成', 409);
+    }
+    const statuses = Object.fromEntries(
+      rows.map(({ info, node }) => [
+        connectivityKey(node),
+        info.supported ? (results.get(info.id)?.row.status ?? 'unchecked') : 'unsupported',
+      ]),
+    );
+    return {
+      checkedAt: new Date(now()).toISOString(),
+      total: rows.length,
+      failed: rows.filter(({ node }) => statuses[connectivityKey(node)] === 'failed').length,
+      results: statuses,
+    };
   }
 
   function cancel({ id } = {}) {
@@ -727,6 +755,7 @@ export function nodeStatusService({
     view,
     activeQualities,
     start,
+    checkSource,
     cancel,
     checkIppure,
     editTags,

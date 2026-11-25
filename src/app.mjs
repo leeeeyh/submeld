@@ -82,6 +82,7 @@ export function createApp(options = {}) {
     compatibility,
     advanced,
     onChanged: profiles.publishForSource,
+    checkNodes: typeof exitProbe === 'function' ? nodeStatus.checkSource : null,
   });
   const files = fileService({ store, profiles, upstream, compatibility });
   const sync = syncService({ store, profiles, files, credentials });

@@ -189,9 +189,14 @@ export function createRoutes({
         const updated = service.edit(id, await jsonBody(request));
         if (
           original &&
-          (original.enabled !== updated.config.enabled || original.name !== updated.config.name)
-        )
-          void profiles.publishForSource(id).catch(() => {});
+          (original.enabled !== updated.config.enabled ||
+            original.name !== updated.config.name ||
+            Boolean(original.hideFailedNodes) !== updated.config.hideFailedNodes)
+        ) {
+          if (updated.config.hideFailedNodes && !original.hideFailedNodes)
+            void subscriptions.refresh(id).catch(() => {});
+          else void profiles.publishForSource(id).catch(() => {});
+        }
         return json(response, { id });
       }
       if (method === 'DELETE') {

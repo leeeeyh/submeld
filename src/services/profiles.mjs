@@ -23,6 +23,7 @@ import { regionOf } from '../domain/regions.mjs';
 import { parseSubscription } from '../domain/parse-nodes.mjs';
 import { runPipeline } from '../domain/processors.mjs';
 import { fromClashRules } from '../domain/routing-rules.mjs';
+import { exportSourceNodes } from '../domain/source-export.mjs';
 import { choice, pipelineFields, requiredText } from '../domain/validation.mjs';
 import { newToken } from '../storage/store.mjs';
 import { EXTRA_TARGETS } from './compatibility.mjs';
@@ -142,15 +143,20 @@ export function profileService({
     const preset = config.target === 'mihomo' ? config.preset : undefined;
     const group = config.target === 'mihomo' ? config.routing?.tagGroup : undefined;
     const rename = preset === 'qx-regions';
-    const batches = usable.map(({ id, config: source, snapshot }) => ({
-      name: source.name,
-      nodes: preset
-        ? snapshot.nodes.map((original) => ({
-            ...original,
-            [ORIGIN]: { id, sourceName: source.name, original, key: nodeConnectionKey(original) },
-          }))
-        : snapshot.nodes,
-    }));
+    const batches = usable.map((record) => {
+      const { id, config: source } = record;
+      const exported = exportSourceNodes(record);
+      return {
+        name: source.name,
+        nodes: preset
+          ? exported.map((original) => ({
+              ...original,
+              [ORIGIN]: { id, sourceName: source.name, original, key: nodeConnectionKey(original) },
+            }))
+          : exported,
+      };
+    });
+    const emptyAfterConnectivity = usable.length > 0 && batches.every(({ nodes }) => !nodes.length);
     const trace = [];
     const merged = mergeNodes(batches, preset);
     let nodes = await runPipeline(merged, config.pipeline ?? [], (step) => trace.push(step));
@@ -197,7 +203,7 @@ export function profileService({
       ? [...details.values()].filter((node) => matchesTagGroup(group, node)).map(({ name }) => name)
       : [];
     const clash =
-      nodes.length && config.target === 'mihomo'
+      (nodes.length || emptyAfterConnectivity) && config.target === 'mihomo'
         ? buildClash(nodes, preset, { ...config, taggedNodes, locations: renamed?.locations })
         : null;
     const filters = config.routing?.groupFilters;
@@ -214,6 +220,7 @@ export function profileService({
       selected,
       usable,
       nodes,
+      emptyAfterConnectivity,
       clash,
       details,
       filters,
@@ -301,7 +308,8 @@ export function profileService({
 
   async function buildArtifact(result, target) {
     const { nodes, clash, traffic } = result;
-    if (!nodes.length) throw new AppError('此配置没有可用节点，请先刷新订阅', 409);
+    if (!nodes.length && !result.emptyAfterConnectivity)
+      throw new AppError('此配置没有可用节点，请先刷新订阅', 409);
     if (target === 'mihomo')
       return { text: yamlText(clash), type: 'text/yaml', filename: 'clash.yaml', traffic };
     if (target === 'yaml')
@@ -318,6 +326,8 @@ export function profileService({
         filename: 'nodes.json',
         traffic,
       };
+    if (!nodes.length)
+      return { text: '', type: 'text/plain', filename: 'subscription.txt', traffic };
     return {
       text: await compatibility.convert(yamlText({ proxies: nodes }), target),
       type: 'text/plain',
@@ -333,6 +343,14 @@ export function profileService({
     if (auto && snapshot.paused) return active && metadata(active);
     const config = auto && active ? active.config : profile.config;
     const selected = sourceRecords(config);
+    if (
+      selected.some(
+        ({ config, snapshot }) => config.hideFailedNodes && snapshot?.connectivityPending,
+      )
+    ) {
+      if (auto && active) return metadata(active);
+      throw new AppError('订阅的连通检测尚未完成，请稍后发布', 409);
+    }
     if (active && selected.some(({ snapshot: source }) => source?.replacementPending)) {
       const message = '新订阅地址尚未刷新成功，当前链接继续使用上次发布的配置';
       if (!auto) throw new AppError(message, 409);
@@ -341,7 +359,7 @@ export function profileService({
 
     try {
       const result = await materialize(config);
-      if (auto && !active && !result.nodes.length) return null;
+      if (auto && !active && !result.nodes.length && !result.emptyAfterConnectivity) return null;
       if (result.tagGroup && !result.tagGroup.matches) {
         throw new AppError(
           `标签策略组「${result.tagGroup.name}」没有匹配节点，请调整筛选条件`,
@@ -550,7 +568,15 @@ export function profileService({
       }
       const clash =
         target === 'mihomo' ? buildClash(nodes, version.config.preset, version.config) : null;
-      const plaintext = await buildArtifact({ nodes, clash, traffic: dataset.traffic }, target);
+      const plaintext = await buildArtifact(
+        {
+          nodes,
+          clash,
+          traffic: dataset.traffic,
+          emptyAfterConnectivity: version.preview.total === 0,
+        },
+        target,
+      );
       return encryptArtifact(plaintext, version.config.ageRecipients);
     },
     create: (body) => store.create('profile', validate(body)),

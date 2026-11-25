@@ -270,7 +270,7 @@ function testGroup(name, proxies) {
   return {
     name,
     type: 'url-test',
-    proxies,
+    proxies: proxies.length ? proxies : ['REJECT'],
     url: 'https://www.gstatic.com/generate_204',
     interval: 300,
     tolerance: 50,

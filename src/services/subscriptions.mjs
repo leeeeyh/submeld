@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { yamlText } from '../domain/clash-profile.mjs';
 import { AppError } from '../domain/errors.mjs';
 import { runPipeline } from '../domain/processors.mjs';
+import { exportSourceNodes } from '../domain/source-export.mjs';
 import { interval, choice, optionalText, pipelineFields } from '../domain/validation.mjs';
 import { subscriptionUrl } from './fetch-upstream.mjs';
 import { acquireSubscription, linkIssue } from './acquire-subscription.mjs';
@@ -10,7 +11,9 @@ const MAX_NODES = 8000;
 const DEFAULT_AGENT = 'Clash.Meta';
 const HOME_RETRY_BLOCKED = new Set(['non-public-ip', 'redirect', 'response-size']);
 
-function validateSource(body, store) {
+function validateSource(body, store, previous) {
+  const hideFailedNodes = body.hideFailedNodes ?? previous?.hideFailedNodes ?? false;
+  if (typeof hideFailedNodes !== 'boolean') throw new AppError('请选择是否屏蔽失效节点');
   const rawUrls = optionalText(body.urls ?? body.url, '订阅链接', 32_000);
   const urls = [
     ...new Set(
@@ -42,6 +45,7 @@ function validateSource(body, store) {
     content,
     route: choice(body.route || 'cloud', ['cloud', 'home', 'auto'], '拉取方式'),
     enabled: body.enabled !== false,
+    hideFailedNodes,
     userAgent,
     interval: interval(body.interval, 360),
     tags: optionalText(body.tags, '标签', 240),
@@ -144,6 +148,7 @@ export function subscriptionService({
   upstream,
   compatibility,
   advanced,
+  checkNodes,
   onChanged = async () => {},
 }) {
   const running = new Map();
@@ -351,6 +356,7 @@ export function subscriptionService({
           exportKey,
         },
         changed: previous?.exportKey !== exportKey || previous?.replacementPending === true,
+        refreshed: true,
       };
     } catch (error) {
       return {
@@ -365,8 +371,25 @@ export function subscriptionService({
   }
 
   async function perform(record, options) {
-    const { snapshot, changed } = await prepare(record, new Date().toISOString(), options);
+    let { snapshot, changed, refreshed } = await prepare(record, new Date().toISOString(), options);
+    const detect = refreshed && record.config.hideFailedNodes && record.config.enabled;
+    if (detect) snapshot = { ...snapshot, connectivityPending: true };
     if (store.saveSnapshot('source', record, snapshot)) {
+      if (detect) {
+        try {
+          const connectivity = await checkNodes(record.id);
+          snapshot = { ...snapshot, connectivity, connectivityPending: false };
+          changed = true;
+        } catch (error) {
+          snapshot = {
+            ...snapshot,
+            error: linkIssue(error, 'connect', '本轮连通检测未完成').message,
+            status: 'connectivity-error',
+          };
+          changed = false;
+        }
+        if (!store.saveSnapshot('source', record, snapshot)) return { id: record.id, stale: true };
+      }
       store.record({
         kind: 'source',
         ref: record.id,
@@ -380,7 +403,7 @@ export function subscriptionService({
           attempts: link.attempts,
         })),
       });
-      if (changed || snapshot.publicationPending) {
+      if (!snapshot.connectivityPending && (changed || snapshot.publicationPending)) {
         try {
           await onChanged(record.id);
           if (snapshot.publicationPending)
@@ -422,6 +445,14 @@ export function subscriptionService({
       name: config.name,
       route: config.urls.length ? config.route : 'local',
       enabled: config.enabled,
+      hideFailedNodes: config.hideFailedNodes === true,
+      exportCount: exportSourceNodes({ config, snapshot }).length,
+      connectivity: snapshot?.connectivity && {
+        checkedAt: snapshot.connectivity.checkedAt,
+        total: snapshot.connectivity.total,
+        failed: snapshot.connectivity.failed,
+      },
+      connectivityPending: Boolean(snapshot?.connectivityPending),
       tags: config.tags,
       hosts: config.urls.map((url) => new URL(url).hostname),
       interval: config.interval,
@@ -455,12 +486,24 @@ export function subscriptionService({
   }
 
   function create(body) {
-    return store.create('source', validateSource(body, store));
+    const config = validateSource(body, store);
+    if (config.hideFailedNodes && !checkNodes)
+      throw new AppError('屏蔽失效节点需要配置 Mihomo 连通检测', 503);
+    return store.create('source', config);
   }
 
   function edit(id, body) {
     const previous = store.get('source', id);
-    const config = validateSource(body, store);
+    const config = validateSource(body, store, previous.config);
+    if (config.hideFailedNodes && !checkNodes)
+      throw new AppError('屏蔽失效节点需要配置 Mihomo 连通检测', 503);
+    if (Boolean(previous.config.hideFailedNodes) !== config.hideFailedNodes) {
+      previous.snapshot = {
+        ...previous.snapshot,
+        connectivityPending: config.hideFailedNodes,
+        publicationPending: true,
+      };
+    }
     if (
       configKey(previous.config) !== configKey(config) ||
       previous.config.route !== config.route
