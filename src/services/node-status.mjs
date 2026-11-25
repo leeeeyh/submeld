@@ -3,7 +3,7 @@ import { isIP } from 'node:net';
 import { domainToASCII } from 'node:url';
 import { AppError } from '../domain/errors.mjs';
 import { canonicalValue } from '../domain/node-identity.mjs';
-import { MEDIA_SERVICES } from '../domain/node-media.mjs';
+import { MEDIA_CHECK_SERVICES } from '../domain/node-media.mjs';
 import { timeZoneName } from '../domain/time-zone.mjs';
 import { isProbeSupported } from './exit-probe.mjs';
 import { MEDIA_PROBE_STATUSES } from './node-attributes.mjs';
@@ -138,6 +138,7 @@ export function nodeStatusService({
   const results = new Map();
   const mediaStates = new Map();
   const qualities = new Map();
+  const downstreamSkipped = new Set();
   let active = null;
   let latest = null;
   let mediaActive = null;
@@ -207,6 +208,12 @@ export function nodeStatusService({
     for (const [id, record] of qualities) {
       if (!rows.has(id) || !currentQuality(record, at)) qualities.delete(id);
     }
+    for (const id of downstreamSkipped) {
+      if (!results.has(id)) downstreamSkipped.delete(id);
+    }
+    for (const id of mediaStates.keys()) {
+      if (!rows.has(id)) mediaStates.delete(id);
+    }
   }
 
   function setResult(id, status, info = EMPTY_RESULT) {
@@ -227,6 +234,7 @@ export function nodeStatusService({
         mediaState: mediaStates.get(info.id) ?? 'unchecked',
       }),
       ...(currentQuality(quality, now()) && { quality: { ...quality.value } }),
+      ...(downstreamSkipped.has(info.id) && { downstreamSkipped: true }),
     };
   }
 
@@ -326,6 +334,22 @@ export function nodeStatusService({
     }
   }
 
+  function recordExitOutcome(job, id, ok) {
+    if (!job.successful) return;
+    if (ok) {
+      job.successful.add(id);
+      return;
+    }
+    const downstream = Object.values(job.parent.stages).filter((stage) => stage !== job.info);
+    if (downstream.length) downstreamSkipped.add(id);
+    for (const stage of downstream) {
+      stage.skipped += 1;
+      stage.completed += 1;
+      job.parent.skipped += 1;
+      job.parent.completed += 1;
+    }
+  }
+
   function settled(job, row, result, ok) {
     const { info, node } = row;
     const output = {
@@ -343,6 +367,7 @@ export function nodeStatusService({
     }
     setResult(info.id, ok ? 'success' : 'failed', output);
     progress(job, ok);
+    recordExitOutcome(job, info.id, ok);
   }
 
   async function runNode(job, row) {
@@ -496,7 +521,7 @@ export function nodeStatusService({
     progress(job, ok);
   }
 
-  function startMedia({ nodeIds, services = MEDIA_SERVICES } = {}) {
+  function startMedia({ nodeIds, services = MEDIA_CHECK_SERVICES } = {}) {
     if (stopped || !attributes || typeof mediaProbe !== 'function') {
       throw new AppError('未配置流媒体检测', 503);
     }
@@ -504,7 +529,7 @@ export function nodeStatusService({
     if (
       !Array.isArray(services) ||
       !services.length ||
-      services.some((service) => !MEDIA_SERVICES.includes(service))
+      services.some((service) => !MEDIA_CHECK_SERVICES.includes(service))
     ) {
       throw new AppError('请选择要检测的流媒体服务');
     }
@@ -582,21 +607,26 @@ export function nodeStatusService({
 
   async function runUpdate(job, rows) {
     const { info, controller } = job;
+    let eligible = rows;
     for (const [name, stage] of Object.entries(info.stages)) {
       if (controller.signal.aborted) return;
       stage.status = 'running';
       const phase = { info: stage, parent: info, controller };
       if (name === 'exit') {
         phase.locations = new Map();
-        for (const id of job.ids) setResult(id, 'queued');
+        phase.successful = new Set();
+        for (const id of job.ids) {
+          downstreamSkipped.delete(id);
+          setResult(id, 'queued');
+        }
         await work(phase, rows, runNode, CONCURRENCY);
+        eligible = rows.filter(({ info: row }) => phase.successful.has(row.id));
       } else if (name === 'media') {
-        phase.info.services = MEDIA_SERVICES;
-        mediaStates.clear();
-        for (const id of job.ids) mediaStates.set(id, 'queued');
-        await work(phase, rows, runMedia, MEDIA_CONCURRENCY);
+        phase.info.services = MEDIA_CHECK_SERVICES;
+        for (const { info: row } of eligible) mediaStates.set(row.id, 'queued');
+        await work(phase, eligible, runMedia, MEDIA_CONCURRENCY);
       } else {
-        await updateQuality(phase, rows);
+        await updateQuality(phase, eligible);
       }
       if (stage.status === 'running') stage.status = 'completed';
     }
@@ -604,12 +634,13 @@ export function nodeStatusService({
   }
 
   function startUpdate({ sourceId = 'all', nodeIds } = {}) {
+    if (stopped || typeof probe !== 'function')
+      throw new AppError('节点更新需要可用的出口探测服务', 503);
     const enabled = [
-      ...(typeof probe === 'function' ? ['exit'] : []),
+      'exit',
       ...(attributes && typeof mediaProbe === 'function' ? ['media'] : []),
       ...(typeof checkQualityBatch === 'function' ? ['quality'] : []),
     ];
-    if (stopped || !enabled.length) throw new AppError('节点检测服务未配置或不可用', 503);
     assertAvailable();
     const data = index();
     prune(data.rows);
@@ -620,13 +651,14 @@ export function nodeStatusService({
     const stages = Object.fromEntries(
       enabled.map((name) => [
         name,
-        { total: rows.length, completed: 0, ok: 0, failed: 0, status: 'queued' },
+        { total: rows.length, completed: 0, ok: 0, failed: 0, skipped: 0, status: 'queued' },
       ]),
     );
     const job = jobFor(rows, {
       sourceId,
       nodeCount: rows.length,
       total: rows.length * enabled.length,
+      skipped: 0,
       stages,
     });
     updateActive = job;
@@ -672,6 +704,7 @@ export function nodeStatusService({
     results.clear();
     mediaStates.clear();
     qualities.clear();
+    downstreamSkipped.clear();
   }
 
   return {

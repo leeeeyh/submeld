@@ -19,8 +19,11 @@ const names = new Intl.DisplayNames(['zh-CN'], { type: 'region' });
 
 export function streamingMarkup(row, service) {
   const { probe, confirmation } = row.attributes?.media?.[service] || {};
-  const [state, style] = PROBE_STATES[probe?.status] || ['未测', 'neutral'];
-  const tested = probe?.stale ? `${state}（旧）` : state;
+  const manual = service === 'youtube';
+  const [state, style] = manual
+    ? ['手动记录', 'neutral']
+    : PROBE_STATES[probe?.status] || ['未测', 'neutral'];
+  const tested = !manual && probe?.stale ? `${state}（旧）` : state;
   const played = confirmation ? (confirmation.stale ? '曾确认' : '已确认播放') : '';
   const label = `${STREAMING_SERVICES[service]} ${tested}${played ? ` · ${played}` : ''}`;
   return `<button type="button" class="node-tag ${probe?.stale ? 'neutral' : style}" data-node-action="playback"
@@ -88,14 +91,19 @@ function timeMarkup(value) {
 function playbackMarkup(row, service) {
   const { probe, confirmation } = row.attributes?.media?.[service] || {};
   const [state] = PROBE_STATES[probe?.status] || ['未检测'];
+  const manual = service === 'youtube';
   return `<p><strong>${escape(row.name)}</strong></p>
     <dl class="node-tag-evidence">
-      <dt>自动探测</dt><dd>${state}${probe?.stale ? '（结果已过期）' : ''}</dd>
-      ${probe ? `<dt>检测时间</dt><dd>${timeMarkup(probe.checkedAt)}</dd>` : ''}
-      ${probe?.detail ? `<dt>检测详情</dt><dd>${escape(probe.detail)}</dd>` : ''}
+      ${
+        manual
+          ? ''
+          : `<dt>自动探测</dt><dd>${state}${probe?.stale ? '（结果已过期）' : ''}</dd>
+        ${probe ? `<dt>检测时间</dt><dd>${timeMarkup(probe.checkedAt)}</dd>` : ''}
+        ${probe?.detail ? `<dt>检测详情</dt><dd>${escape(probe.detail)}</dd>` : ''}`
+      }
       <dt>手动确认</dt><dd>${confirmation ? `已记录${confirmation.stale ? '（需重新确认）' : ''} · ${timeMarkup(confirmation.checkedAt)}` : '未记录'}</dd>
     </dl>
-    <small>自动检测只验证到服务的 TLS 连通性。请先在代理客户端切换到此节点，打开对应服务播放视频，再在这里记录结果。</small>
+    <small>${manual ? '' : '自动检测只验证到服务的 TLS 连通性。'}请先在代理客户端切换到此节点，打开对应服务播放视频，再在这里记录结果。</small>
     <label class="node-tag-check"><input type="checkbox" name="confirmed"${confirmation ? ' checked' : ''}>我已用此节点成功播放</label>
     <label>播放地区（可选）<input name="region" value="${escape(confirmation?.region || '')}"
       maxlength="50" placeholder="例如 日本或 JP"></label>`;

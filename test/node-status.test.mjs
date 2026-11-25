@@ -359,6 +359,7 @@ test('media detection only probes selected nodes and selected fixed services', a
   assert.throws(() => service.startMedia({ nodeIds, services: ['https://custom.example.net'] }), {
     status: 400,
   });
+  assert.throws(() => service.startMedia({ nodeIds, services: ['youtube'] }), { status: 400 });
   assert.throws(
     () => service.startMedia({ nodeIds: [nodeIds[0], 'missing'], services: ['netflix'] }),
     { status: 409 },
@@ -469,6 +470,7 @@ test('unified update runs enabled stages in order, scopes to explicit rows, and 
       return { countryCode: 'US' };
     },
     async mediaProbe(proxy, { services }) {
+      assert.deepEqual(services, ['netflix', 'disney']);
       calls.push(['media', proxy.name]);
       return Object.fromEntries(
         services.map((id) => [id, { status: 'reachable', detail: 'fixture' }]),
@@ -576,6 +578,10 @@ test('unified update remains available with standalone-only provider and default
 test('quality stage stops at rate limit, keeps the first result, and leaves later rows untested', async (t) => {
   const qualityCalls = [];
   const { service, source } = driver(t, {
+    async probe({ name }) {
+      if (name === 'Test node 2') throw new Error('cannot reach exit');
+      return { ip: '192.0.2.10' };
+    },
     async checkQualityBatch(proxy) {
       qualityCalls.push(proxy.name);
       if (qualityCalls.length === 2) {
@@ -593,13 +599,15 @@ test('quality stage stops at rate limit, keeps the first result, and leaves late
   assert.equal(result.updateJob.status, 'completed');
   assert.deepEqual(result.updateJob.stages.quality, {
     total: 4,
-    completed: 2,
+    completed: 3,
     ok: 1,
     failed: 1,
+    skipped: 1,
     status: 'limited',
   });
-  assert.equal(result.updateJob.completed, 2);
-  assert.deepEqual(qualityCalls, ['Test node 1', 'Test node 2']);
+  assert.equal(result.updateJob.completed, 7);
+  assert.deepEqual(qualityCalls, ['Test node 1', 'Test node 3']);
+  assert.equal(result.rows[1].downstreamSkipped, true);
   assert.equal(result.rows[0].quality.fraudScore, null);
   assert.ok(result.rows.slice(1).every((row) => !row.quality));
   assert.doesNotMatch(JSON.stringify(result), /internal-provider-response/);
@@ -673,14 +681,16 @@ test('a later exit change invalidates recent quality for the same node', async (
 
 test('unified update continues after individual failures and only publishes completed quality on cancel', async (t) => {
   const runningQuality = deferred();
+  const qualityCalls = [];
   const { service, source } = driver(t, {
     async probe(proxy) {
       if (proxy.name === 'Test node 1') throw new Error('exit probe fault');
       return { ip: '192.0.2.20', latencyMs: 1 };
     },
     async checkQualityBatch(proxy, { signal }) {
-      if (proxy.name === 'Test node 1') throw new Error('quality probe fault');
-      if (proxy.name === 'Test node 3') {
+      qualityCalls.push(proxy.name);
+      if (proxy.name === 'Test node 2') throw new Error('quality probe fault');
+      if (proxy.name === 'Test node 4') {
         runningQuality.resolve();
         await setTimeout(10_000, undefined, { signal });
       }
@@ -699,18 +709,21 @@ test('unified update continues after individual failures and only publishes comp
     completed: 4,
     ok: 3,
     failed: 1,
+    skipped: 0,
     status: 'completed',
   });
   assert.deepEqual(updateJob.stages.quality, {
     total: 4,
-    completed: 2,
+    completed: 3,
     ok: 1,
     failed: 1,
+    skipped: 1,
     status: 'cancelled',
   });
-  assert.equal(updateJob.completed, 6);
-  assert.equal(rows[1].quality.ip, '192.0.2.20');
-  assert.ok(rows.filter((_, index) => index !== 1).every((row) => !row.quality));
+  assert.equal(updateJob.completed, 7);
+  assert.equal(rows[2].quality.ip, '192.0.2.20');
+  assert.ok(rows.filter((_, index) => index !== 2).every((row) => !row.quality));
+  assert.deepEqual(qualityCalls, ['Test node 2', 'Test node 3', 'Test node 4']);
 });
 
 test('quality stays visible throughout a long batch and expires after completion without touching old rows', async (t) => {
@@ -721,6 +734,9 @@ test('quality stays visible throughout a long batch and expires after completion
   let timestamp = 4000;
   const { service, source } = driver(t, {
     now: () => timestamp,
+    async probe() {
+      return { ip: '192.0.2.54' };
+    },
     async checkQualityBatch(proxy) {
       if (proxy.name === 'Test node 2') {
         waiting.resolve();
@@ -798,5 +814,137 @@ test('node rows preserve valid timezone names and safely classify their source',
       ['Etc/GMT+5', 'coordinates'],
       [null, null],
     ],
+  );
+});
+
+test('unified update requires an exit probe even when downstream providers are configured', (t) => {
+  const { service, source } = driver(t, {
+    annotate: true,
+    async mediaProbe() {
+      assert.fail('Media should not be called');
+    },
+    async checkQualityBatch() {
+      assert.fail('Quality should not be called');
+    },
+  });
+  source('A', [node(1)]);
+  assert.equal(service.view().mediaAvailable, true);
+  assert.equal(service.view().ipPureBatchAvailable, true);
+  assert.throws(() => service.startUpdate(), { status: 503 });
+  assert.equal(service.view().updateJob, null);
+});
+
+test('unified update skips all downstream work after all exits fail, yet completes progress', async (t) => {
+  const calls = [];
+  const { service, source } = driver(t, {
+    annotate: true,
+    async probe({ name }) {
+      if (name === 'Test node 1') throw new Error('cannot connect');
+      return { ip: 'not an IP address' };
+    },
+    async locate() {
+      calls.push('location');
+    },
+    async mediaProbe() {
+      calls.push('media');
+    },
+    async checkQualityBatch() {
+      calls.push('quality');
+    },
+  });
+  source('A', [node(1), node(2)]);
+  service.startUpdate();
+  const { updateJob, rows } = await updated(service);
+  assert.deepEqual(calls, []);
+  assert.equal(updateJob.completed, 6);
+  assert.equal(updateJob.total, 6);
+  assert.equal(updateJob.skipped, 4);
+  assert.equal(updateJob.failed, 2);
+  assert.equal(updateJob.ok, 0);
+  assert.deepEqual(updateJob.stages.media, {
+    services: ['netflix', 'disney'],
+    total: 2,
+    completed: 2,
+    ok: 0,
+    failed: 0,
+    skipped: 2,
+    status: 'completed',
+  });
+  assert.deepEqual(updateJob.stages.quality, {
+    total: 2,
+    completed: 2,
+    ok: 0,
+    failed: 0,
+    skipped: 2,
+    status: 'completed',
+  });
+  for (const row of rows) {
+    assert.equal(row.status, 'failed');
+    assert.equal(row.downstreamSkipped, true);
+    assert.equal(row.mediaState, 'unchecked');
+    assert.equal(row.quality, undefined);
+  }
+});
+
+test('unified update uses only successful exits from this run and preserves skipped rows’ historical details', async (t) => {
+  let phase = 'original';
+  const calls = [];
+  const { service, source } = driver(t, {
+    annotate: true,
+    async probe({ name }) {
+      if (phase === 'later' && name === 'Test node 1') throw new Error('new connection failure');
+      return { ip: '192.0.2.' + name.split(' ').at(-1), latencyMs: 10 };
+    },
+    async locate(ip) {
+      calls.push(['location', ip]);
+      return { country: 'US' };
+    },
+    async mediaProbe({ name }, { services }) {
+      calls.push(['media', name, ...services]);
+      return { netflix: { status: 'reachable', detail: phase } };
+    },
+    async checkQualityBatch({ name }) {
+      calls.push(['quality', name]);
+      return { ip: '192.0.2.' + name.split(' ').at(-1), fraudScore: phase === 'original' ? 1 : 2 };
+    },
+  });
+  const record = source('A', [node(1), node(2)]);
+  source('B', [node(3)]);
+  const ids = service.view(record.id).rows.map(({ id }) => id);
+  service.editTags({
+    nodeIds: [ids[0]],
+    playback: { service: 'netflix', confirmed: true, region: 'US' },
+  });
+  service.startUpdate({ sourceId: record.id });
+  const earlier = (await updated(service)).rows.find(({ id }) => id === ids[0]);
+  assert.equal(earlier.quality.fraudScore, 1);
+  assert.equal(earlier.attributes.media.netflix.probe.detail, 'original');
+
+  phase = 'later';
+  calls.length = 0;
+  service.startUpdate({ sourceId: record.id, nodeIds: ids });
+  const { updateJob, rows } = await updated(service);
+  const failed = rows.find(({ id }) => id === ids[0]);
+  const succeeded = rows.find(({ id }) => id === ids[1]);
+  assert.deepEqual(calls, [
+    ['location', '192.0.2.2'],
+    ['media', 'Test node 2', 'netflix', 'disney'],
+    ['quality', 'Test node 2'],
+  ]);
+  assert.equal(updateJob.completed, updateJob.total);
+  assert.equal(updateJob.skipped, 2);
+  assert.equal(failed.downstreamSkipped, true);
+  assert.equal(failed.mediaState, earlier.mediaState);
+  assert.deepEqual(failed.quality, earlier.quality);
+  assert.deepEqual(failed.attributes.media, earlier.attributes.media);
+  assert.equal(succeeded.downstreamSkipped, undefined);
+  assert.equal(succeeded.quality.fraudScore, 2);
+  assert.equal(rows.find(({ sourceId }) => sourceId !== record.id).status, 'unchecked');
+
+  phase = 'recovered';
+  service.startUpdate({ sourceId: record.id, nodeIds: [ids[0]] });
+  assert.equal(
+    (await updated(service)).rows.find(({ id }) => id === ids[0]).downstreamSkipped,
+    undefined,
   );
 });

@@ -2,7 +2,8 @@ import { once } from 'node:events';
 import { createConnection } from 'node:net';
 import { connect as connectTls } from 'node:tls';
 import { SocksClient } from 'socks';
-import { MEDIA_HOSTS, MEDIA_SERVICES } from '../domain/node-media.mjs';
+import { AppError } from '../domain/errors.mjs';
+import { MEDIA_CHECK_SERVICES, MEDIA_HOSTS } from '../domain/node-media.mjs';
 import { createNodeProbe } from './exit-probe.mjs';
 
 const TIMEOUT_MS = 6500;
@@ -44,8 +45,11 @@ export async function checkMediaTls(proxyUrl, host, signal) {
 
 export function createMediaProbe(binary, { handshake = checkMediaTls } = {}) {
   if (!binary) return null;
-  return (node, { services = MEDIA_SERVICES, signal } = {}) =>
-    createNodeProbe(binary, async (proxy, parentSignal) => {
+  return async (node, { services = MEDIA_CHECK_SERVICES, signal } = {}) => {
+    if (services.some((service) => !MEDIA_CHECK_SERVICES.includes(service))) {
+      throw new AppError('所选流媒体服务不支持自动检测');
+    }
+    return createNodeProbe(binary, async (proxy, parentSignal) => {
       const observations = await Promise.all(
         services.map(async (service) => {
           const timeout = AbortSignal.timeout(TIMEOUT_MS);
@@ -64,4 +68,5 @@ export function createMediaProbe(binary, { handshake = checkMediaTls } = {}) {
       );
       return Object.fromEntries(observations);
     })(node, { signal });
+  };
 }

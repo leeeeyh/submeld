@@ -119,14 +119,15 @@ test('media detection checks only the chosen TLS destinations via the node proxy
       assert.match(proxy, /^socks5h:\/\/submeld:[a-f0-9]{48}@127\.0\.0\.1:\d+$/);
       assert.equal(signal.aborted, false);
       calls.push(host);
-      if (host === 'www.youtube.com') throw new Error('internal network diagnostic');
+      if (host === 'www.disneyplus.com') throw new Error('internal network diagnostic');
     },
   });
-  assert.deepEqual(await probe(NODE, { services: ['netflix', 'youtube'] }), {
+  assert.deepEqual(await probe(NODE), {
     netflix: { status: 'reachable', detail: 'TLS 握手成功' },
-    youtube: { status: 'failed', detail: 'TLS 连接未建立' },
+    disney: { status: 'failed', detail: 'TLS 连接未建立' },
   });
-  assert.deepEqual(calls, ['www.netflix.com', 'www.youtube.com']);
+  await assert.rejects(probe(NODE, { services: ['youtube'] }), /不支持自动检测/);
+  assert.deepEqual(calls, ['www.netflix.com', 'www.disneyplus.com']);
   const run = await runDetails();
   await assert.rejects(stat(run.directory), { code: 'ENOENT' });
 });

@@ -10,6 +10,7 @@ import {
   STREAMING_SERVICES,
   streamingMarkup,
 } from './node-tags.js';
+import { utcOffsetLabel } from './utc-offset.js';
 import { emptyState, escape, heading, icon, status, timestamp } from './views.js';
 
 const PAGE_SIZE = 100;
@@ -85,7 +86,7 @@ export function nodeStatusPage() {
           <button type="button" class="button" data-node-action="cancel" hidden>${icon('stop')} 停止更新</button>
           <button type="button" class="button" data-node-action="edit-selected" aria-haspopup="dialog" disabled><span>编辑选中标签</span></button>
         </div>
-        <small data-node-hint>检测时，ipify 会看到探测请求的出口地址。归属地和坐标为估算值。</small>
+        <small data-node-hint>更新先检测连通性并读取出口 IP。</small>
         <small data-node-quality-hint hidden>单独查询时，IPPure 会看到该次连接的出口地址。风险评分越低越好。</small>
         <p class="form-error" data-node-error role="alert" hidden></p>
       </div>
@@ -129,10 +130,11 @@ function timeMarkup(value) {
 }
 
 function stageMarkup(key, stage) {
-  const { completed, total, ok, failed } = stage;
+  const { completed, total, ok, failed, skipped } = stage;
+  const skipCount = Number.isFinite(skipped) ? ` · 跳过 ${escape(skipped)}` : '';
   return `<li><strong>${STAGE_NAMES[key]}</strong> <span>${escape(JOB_STATES[stage.status] || stage.status)}</span>
     ${Number.isFinite(total) && total ? `<span>${escape(completed || 0)} / ${escape(total)}</span>` : ''}
-    ${Number.isFinite(ok) && Number.isFinite(failed) ? `<small>成功 ${escape(ok)} · 失败 ${escape(failed)}</small>` : ''}
+    ${Number.isFinite(ok) && Number.isFinite(failed) ? `<small>成功 ${escape(ok)} · 失败 ${escape(failed)}${skipCount}</small>` : ''}
   </li>`;
 }
 
@@ -153,6 +155,7 @@ function describeJob(data) {
     <div class="node-status-job-summary"><strong>${integrated ? '节点更新' : '节点检测'}${escape(JOB_STATES[current.status] || '')}</strong>
       ${Number.isFinite(current.nodeCount) ? `<span>${escape(current.nodeCount)} 个节点</span>` : ''}
       <span>${escape(completed || 0)} / ${escape(total || 0)} ${integrated ? '项检查' : '个节点'}</span>
+      ${current.skipped > 0 ? `<span>跳过 ${escape(current.skipped)} 项</span>` : ''}
       ${current.finishedAt ? timeMarkup(current.finishedAt) : ''}
     </div>
     <progress max="${escape(total || 1)}" value="${escape(completed || 0)}" aria-label="总体进度"></progress>
@@ -198,7 +201,7 @@ function scoreMarkup(result) {
   return result.ip?.includes(':') ? 'IPv6 暂无评分' : '暂无评分';
 }
 
-function rowMarkup(row, selected, quality) {
+function rowMarkup(row, selected, quality, offset) {
   const state = ROW_STATES[row.status] || ROW_STATES.unchecked;
   const result = qualityResult(row, quality.entries);
   const differentExit =
@@ -210,12 +213,13 @@ function rowMarkup(row, selected, quality) {
     source: escape(row.sourceName || '—'),
     name: `<label class="node-status-name"><input type="checkbox" value="${escape(row.id)}" data-node-row
       aria-label="选择 ${escape(row.name)}"${selected.has(row.id) ? ' checked' : ''}><strong>${escape(row.name)}</strong></label>`,
-    connectivity: status(...state) + (row.error ? `<small>${escape(row.error)}</small>` : ''),
+    connectivity: `${status(...state)}${row.error ? `<small>${escape(row.error)}</small>` : ''}
+      ${row.downstreamSkipped ? '<small>后续检测已跳过</small>' : ''}`,
     ip: `<code>${escape(row.exitIp || '—')}</code>`,
     location: locationDetails(row),
     protocol: escape(row.type || '—'),
-    timezone: row.timezone
-      ? `<code>${escape(row.timezone)}</code>${row.timezoneSource === 'coordinates' ? '<small title="根据出口 IP 的地理坐标估算">估算</small>' : ''}`
+    timezone: offset
+      ? `<code${row.timezoneSource === 'coordinates' ? ' title="根据出口归属地坐标估算"' : ''}>${escape(offset)}</code>`
       : '—',
     purity: scoreMarkup(result) + qualityControl(row, quality),
     multiplier: Number.isFinite(multiplier)
@@ -240,7 +244,10 @@ function rowMarkup(row, selected, quality) {
   return `<tr>${NODE_COLUMNS.map(([key]) => `<td data-field="${key}">${values[key]}</td>`).join('')}</tr>`;
 }
 
-function tableMarkup(rows, { selected, page, pageCount, total, filteredCount, hasDbIp, quality }) {
+function tableMarkup(
+  rows,
+  { selected, page, pageCount, total, filteredCount, hasDbIp, quality, offsetFor },
+) {
   return `<div class="node-status-results-summary">
     <label><input type="checkbox" data-node-select-all>全选本页</label>
     <span>显示 ${escape(filteredCount)} / ${escape(total)} 个节点</span>
@@ -253,7 +260,7 @@ function tableMarkup(rows, { selected, page, pageCount, total, filteredCount, ha
       <thead><tr>
         ${NODE_COLUMNS.map(([key, label]) => `<th scope="col" data-field="${key}">${label}</th>`).join('')}
       </tr></thead>
-      <tbody>${rows.map((row) => rowMarkup(row, selected, quality)).join('')}</tbody>
+      <tbody>${rows.map((row) => rowMarkup(row, selected, quality, offsetFor(row.timezone))).join('')}</tbody>
     </table>
   </div>
   ${
@@ -278,7 +285,7 @@ function updateOptions(select, choices) {
   if (choices.some(([, key]) => key === value)) select.value = value;
 }
 
-function matchesSearch(row, words) {
+function matchesSearch(row, words, offsetFor) {
   if (!words.length) return true;
   const text = [
     row.name,
@@ -290,7 +297,7 @@ function matchesSearch(row, words) {
     row.region,
     row.city,
     row.postalCode,
-    row.timezone,
+    offsetFor(row.timezone),
     row.asn,
     row.organization,
     row.attributes?.countryCode,
@@ -369,6 +376,11 @@ export function mountNodeStatus(container) {
   function renderRows() {
     if (!data) return;
     const now = Date.now();
+    const offsets = new Map();
+    const offsetFor = (timezone) => {
+      if (!offsets.has(timezone)) offsets.set(timezone, utcOffsetLabel(timezone, now));
+      return offsets.get(timezone);
+    };
     for (const [id, entry] of qualityEntries) {
       if (entry.expiresAt <= now) qualityEntries.delete(id);
     }
@@ -385,7 +397,7 @@ export function mountNodeStatus(container) {
             row.attributes.multiplier <= maxMultiplier)) &&
         (playback.value === 'all' || hasPlayback(row, playback.value)) &&
         (country.value === 'all' || countryKey(row) === country.value) &&
-        matchesSearch(row, words),
+        matchesSearch(row, words, offsetFor),
     );
     const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
     page = Math.min(page, pageCount - 1);
@@ -404,6 +416,7 @@ export function mountNodeStatus(container) {
           total: data.rows.length,
           filteredCount: filtered.length,
           hasDbIp: visible.some(({ locationProvider }) => locationProvider === 'db-ip'),
+          offsetFor,
           quality: {
             available: data.ipPureAvailable,
             pending: qualityPending,
@@ -437,7 +450,7 @@ export function mountNodeStatus(container) {
     const count = selected.size
       ? selectedSupported().length
       : data?.rows.filter(({ supported }) => supported).length;
-    const ready = data?.available || data?.mediaAvailable || data?.ipPureBatchAvailable;
+    const ready = data?.available;
     const busy = anyJobRunning() || pending || Boolean(qualityPending);
     start.disabled = !ready || !count || busy;
     const scope = selected.size ? '更新选中' : source.value === 'all' ? '更新全部' : '更新此订阅';
@@ -449,18 +462,16 @@ export function mountNodeStatus(container) {
       ? `编辑选中标签 (${selected.size})`
       : '编辑选中标签';
     if (data && !ready) {
-      hint.textContent = '配置本地 Mihomo 引擎后可更新检测结果。';
-    } else if (data?.available && data.mediaAvailable) {
-      hint.textContent =
-        '更新会检测出口 IP、估算归属地并测试三项流媒体的 TLS 连通性。点击服务结果可记录实际播放。';
-    } else if (data?.mediaAvailable) {
-      hint.textContent = '更新会检测三项流媒体的 TLS 连通性。点击服务结果可记录实际播放。';
+      hint.textContent = '配置本地 Mihomo 引擎后可检测连通性和出口 IP。';
     } else {
-      hint.textContent = data?.available ? '更新会通过 ipify 检测出口 IP 并估算归属地。' : '';
+      const mediaStep = data?.mediaAvailable
+        ? '连通的节点随后检测 Netflix 和 Disney+ 的 TLS 连通性。'
+        : '';
+      hint.textContent = `更新先通过 ipify 检测连通性和出口 IP。${mediaStep}`;
     }
     qualityHint.hidden = !data?.ipPureAvailable;
     qualityHint.textContent = data?.ipPureBatchAvailable
-      ? '更新包括 IPPure 查询。风险分越低越好。'
+      ? '批量授权已启用。连通的节点最后查询 IPPure，风险分越低越好。'
       : '自动批量查询需要 IPPure 授权，可在纯净度列单独查询。风险分越低越好。';
     const progress = describeJob(data);
     if (progress !== jobView.dataset.markup) {
