@@ -1122,7 +1122,7 @@ details summary {
 .node-status-table th[data-field='origin'] {
   width: 112px;
 }
-.node-status-table th:is([data-field='netflix'], [data-field='disney'], [data-field='youtube']) {
+.node-status-table th:is([data-field='netflix'], [data-field='disney']) {
   width: 123px;
 }
 .node-status-table th[data-field='latency'] {

@@ -5,9 +5,9 @@ import {
   hasPlayback,
   manualTagsMarkup,
   mountNodeTagDialog,
+  NODE_MEDIA_SERVICES,
   nodeTagDialogMarkup,
   stabilityMarkup,
-  STREAMING_SERVICES,
   streamingMarkup,
 } from './node-tags.js';
 import { utcOffsetLabel } from './utc-offset.js';
@@ -47,7 +47,7 @@ const NODE_COLUMNS = [
   ['multiplier', '倍率'],
   ['residential', '住宅 IP'],
   ['origin', '原生 / 广播'],
-  ...Object.entries(STREAMING_SERVICES),
+  ...Object.entries(NODE_MEDIA_SERVICES),
   ['latency', '延迟'],
   ['stability', '稳定性'],
   ['asn', 'ASN'],
@@ -75,7 +75,7 @@ export function nodeStatusPage() {
           <label>手动标签<select name="tag"><option value="all">全部标签</option></select></label>
           <label>最高倍率<input type="number" name="multiplier" step="any" min="0" placeholder="不限，例如 1"></label>
           <label>已确认播放<select name="playback"><option value="all">不限</option><option value="any">至少一项已确认</option>
-            ${Object.entries(STREAMING_SERVICES)
+            ${Object.entries(NODE_MEDIA_SERVICES)
               .map(([key, label]) => `<option value="${key}">${label}</option>`)
               .join('')}
           </select></label>
@@ -230,7 +230,6 @@ function rowMarkup(row, selected, quality, offset) {
       broadcast === true ? '广播 IP' : broadcast === false ? '原生 IP' : result ? '未知' : '—',
     netflix: streamingMarkup(row, 'netflix'),
     disney: streamingMarkup(row, 'disney'),
-    youtube: streamingMarkup(row, 'youtube'),
     latency: Number.isFinite(row.latencyMs) ? `${escape(row.latencyMs)} ms` : '—',
     stability: stabilityMarkup(row.attributes?.stability),
     asn: networkNumber(row.asn),
