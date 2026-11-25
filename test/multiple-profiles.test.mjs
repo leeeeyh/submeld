@@ -128,3 +128,65 @@ test('multiple profiles isolate sources, drafts, filters, links and version roll
   assert.equal(await (await send(fullPath)).text(), fullBefore);
   assert.equal(await (await send(original.path)).text(), baselineText);
 });
+
+test('Clash shares use their requested format and published version while a format change remains a draft', async (t) => {
+  const app = createApp({ dataPath: ':memory:', schedule: false });
+  app.listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  t.after(() => new Promise((resolve) => app.close(resolve)));
+  const base = 'http://127.0.0.1:' + app.address().port;
+  async function api(path, method = 'GET', body) {
+    const r = await fetch(base + path, {
+      method,
+      headers: body && { 'content-type': 'application/json' },
+      body: body && JSON.stringify(body),
+    });
+    assert.ok(r.ok, `${path} ${r.status}`);
+    return r.json();
+  }
+  await api('/api/sources', 'POST', {
+    name: 'Fixture',
+    content: JSON.stringify([node('Fixture', 443)]),
+  });
+  for (let i = 0; i < 100; i++) {
+    const s = await api('/api/state');
+    if (s.sources[0]?.count === 1) break;
+    await setTimeout(10);
+  }
+  const profile = await api('/api/profiles', 'POST', {
+    name: 'Nodes',
+    target: 'yaml',
+    sources: null,
+  });
+  await api('/api/profiles/' + profile.id + '/publish', 'POST', {});
+  const share = await api('/api/shares', 'POST', {
+    name: 'Full Clash',
+    resource: profile.id,
+    platform: 'clash',
+    includeConfig: true,
+  });
+  const nodes = await api('/api/shares', 'POST', {
+    name: 'Only nodes',
+    resource: profile.id,
+    platform: 'clash',
+    includeConfig: false,
+  });
+  const state = await api('/api/state');
+  const fullPath = state.shares.find((s) => s.id === share.id).path;
+  const nodesPath = state.shares.find((s) => s.id === nodes.id).path;
+  const read = async (path) => {
+    const r = await fetch(base + path);
+    assert.equal(r.status, 200);
+    return parse(await r.text());
+  };
+  const before = await read(fullPath);
+  assert.ok(before['proxy-groups'].length);
+  assert.deepEqual(Object.keys(await read(nodesPath)), ['proxies']);
+  const config = await api('/api/profiles/' + profile.id);
+  await api('/api/profiles/' + profile.id, 'PUT', { ...config, target: 'mihomo' });
+  assert.deepEqual(await read(fullPath), before);
+  await api('/api/profiles/' + profile.id + '/publish', 'POST', {});
+  await api('/api/profiles/' + profile.id, 'PUT', { ...config, target: 'json' });
+  assert.deepEqual(await read(fullPath), before);
+  assert.deepEqual(Object.keys(await read(nodesPath)), ['proxies']);
+});

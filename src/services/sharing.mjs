@@ -196,7 +196,7 @@ export function sharingService({ store, profiles, files, now = Date.now }) {
             : 'mihomo'
           : null;
     const target = legacyTarget || shareTarget;
-    if (target && config.kind === 'profile' && target !== row.config.target) {
+    if (target && config.kind === 'profile') {
       if (!service.renderTarget) throw new AppError('此分享的客户端格式暂未启用', 422);
       output = await service.renderTarget(row, target);
     } else if (config.ageRecipients && service.renderPlaintext) {
