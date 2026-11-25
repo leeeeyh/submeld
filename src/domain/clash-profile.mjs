@@ -1,5 +1,7 @@
 import { stringify } from 'yaml';
 import { AppError } from './errors.mjs';
+import { canonicalValue } from './node-identity.mjs';
+import { MEDIA_SERVICES } from './node-media.mjs';
 import { REGIONS, regionOf } from './regions.mjs';
 
 export const PRESETS = [
@@ -135,16 +137,6 @@ const DOMAIN_NAMES = [
   'bytedance.com',
 ];
 
-function canonical(value) {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (!value || typeof value !== 'object') return value;
-  return Object.fromEntries(
-    Object.keys(value)
-      .sort()
-      .map((key) => [key, canonical(value[key])]),
-  );
-}
-
 function resolveDialers(nodes, aliases, earlier) {
   const next = new Map();
   for (const node of nodes) {
@@ -194,7 +186,7 @@ export function mergeNodes(batches) {
     const aliases = new Map();
     const scoped = [];
     for (const { name, ...data } of nodes) {
-      const fingerprint = data['dialer-proxy'] ? null : JSON.stringify(canonical(data));
+      const fingerprint = data['dialer-proxy'] ? null : JSON.stringify(canonicalValue(data));
       if (fingerprint && identity.has(fingerprint)) {
         aliases.set(name, identity.get(fingerprint));
         continue;
@@ -253,8 +245,88 @@ export function normalizeDomain(input) {
   }
 }
 
+function validateTagGroup(value) {
+  if (value == null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    throw new AppError('标签策略组配置无效');
+  }
+  const name = typeof value.name === 'string' ? value.name.trim() : '';
+  if (!name || name.length > 80 || /[,\x00-\x1f\x7f]/u.test(name)) {
+    throw new AppError('策略组名称应为 1 至 80 个字符，不能包含逗号或控制字符');
+  }
+  const reserved = [...RESERVED, ...REGIONS.map(({ flag, name }) => `${flag} ${name}测速`)];
+  if (reserved.some((item) => item.toLowerCase() === name.toLowerCase())) {
+    throw new AppError('标签策略组名称与现有策略组重名');
+  }
+
+  const rawMultiplier = value.maxMultiplier;
+  const maxMultiplier =
+    rawMultiplier == null || (typeof rawMultiplier === 'string' && !rawMultiplier.trim())
+      ? null
+      : typeof rawMultiplier === 'string' || typeof rawMultiplier === 'number'
+        ? Number(rawMultiplier)
+        : NaN;
+  if (maxMultiplier !== null && (!Number.isFinite(maxMultiplier) || maxMultiplier < 0)) {
+    throw new AppError('最高倍率应为 0 或更大的数字');
+  }
+  const countryCode = value.countryCode ?? '';
+  if (
+    typeof countryCode !== 'string' ||
+    (countryCode.trim() && !/^[A-Z]{2}$/i.test(countryCode.trim()))
+  ) {
+    throw new AppError('请输入两位地区代码，例如 JP、HK 或 US');
+  }
+  const service = value.service ?? '';
+  if (service !== '' && !MEDIA_SERVICES.includes(service)) {
+    throw new AppError('请选择可验证播放状态的服务');
+  }
+  const tag = value.tag ?? '';
+  if (typeof tag !== 'string' || tag.length > 40 || /[\x00-\x1f\x7f]/u.test(tag)) {
+    throw new AppError('手动标签应为 40 个字符以内');
+  }
+  if (maxMultiplier == null && !countryCode.trim() && !service && !tag.trim()) {
+    throw new AppError('请为标签策略组填写至少一个筛选条件');
+  }
+  return {
+    name,
+    maxMultiplier,
+    countryCode: countryCode.trim().toUpperCase(),
+    service,
+    tag: tag.trim().normalize('NFC'),
+    useForMedia: value.useForMedia === true,
+  };
+}
+
+export function matchesTagGroup(group, attributes) {
+  if (!attributes) return false;
+  if (
+    group.maxMultiplier != null &&
+    (!Number.isFinite(attributes.multiplier) ||
+      attributes.multiplier < 0 ||
+      attributes.multiplier > group.maxMultiplier)
+  )
+    return false;
+  if (group.countryCode && attributes.countryCode?.toUpperCase() !== group.countryCode)
+    return false;
+  if (group.service) {
+    const confirmation = attributes.media?.[group.service]?.confirmation;
+    if (!confirmation?.checkedAt || confirmation.stale) return false;
+  }
+  return (
+    !group.tag ||
+    Boolean(attributes.tags?.some((tag) => tag.toLowerCase() === group.tag.toLowerCase()))
+  );
+}
+
 export function validateRouting(input = {}) {
-  const { services = {}, regions = null, failover = false, exceptions = [] } = input ?? {};
+  const {
+    services = {},
+    regions = null,
+    failover = false,
+    exceptions = [],
+    tagGroup: inputGroup,
+  } = input ?? {};
+  const tagGroup = validateTagGroup(inputGroup);
   const validTarget = (target) => ROUTING_TARGETS.some(([value]) => value === target);
   if (
     regions !== null &&
@@ -276,6 +348,7 @@ export function validateRouting(input = {}) {
     services: defaults,
     regions: regions && [...new Set(regions)],
     failover: Boolean(failover),
+    ...(tagGroup && { tagGroup }),
     exceptions: exceptions.map((item) => {
       if (!validTarget(item?.target) || !['exact', 'suffix'].includes(item.match)) {
         throw new AppError('域名例外的匹配方式或线路无效');
@@ -303,7 +376,7 @@ export function explainDomain(rules, input) {
   return { hostname, rule: null, target: null, unresolved };
 }
 
-export function buildClash(nodes, preset, { regions = true, routing = {} } = {}) {
+export function buildClash(nodes, preset, { regions = true, routing = {}, taggedNodes = [] } = {}) {
   const targets = nodes.map(({ name }) => name);
   const regional = new Map();
   const occupied = new Set([...targets, ...RESERVED]);
@@ -318,7 +391,20 @@ export function buildClash(nodes, preset, { regions = true, routing = {} } = {})
       }
     }
   }
-  const selectors = [AUTO, ...(routing.failover ? [FAILOVER] : []), ...regional.keys(), ...targets];
+  const group = routing.tagGroup;
+  if (group && occupied.has(group.name)) throw new AppError('标签策略组名称与现有节点重名');
+  const matches = new Set(taggedNodes);
+  const tagMembers = group ? targets.filter((name) => matches.has(name)) : [];
+  const tagGroup = tagMembers.length
+    ? { name: group.name, type: 'select', proxies: tagMembers }
+    : null;
+  const selectors = [
+    AUTO,
+    ...(routing.failover ? [FAILOVER] : []),
+    ...regional.keys(),
+    ...(tagGroup ? [tagGroup.name] : []),
+    ...targets,
+  ];
   const destination = (id) => {
     const builtIn = {
       proxy: OVERSEAS,
@@ -340,6 +426,7 @@ export function buildClash(nodes, preset, { regions = true, routing = {} } = {})
       ? [{ ...testGroup(FAILOVER, targets), type: 'fallback', tolerance: undefined }]
       : []),
     ...Array.from(regional, ([region, proxies]) => testGroup(region, proxies)),
+    ...(tagGroup ? [tagGroup] : []),
     { name: OVERSEAS, type: 'select', proxies: [SELECT, ...selectors] },
     ...(smart
       ? SERVICE_RULES.map(([name], index) => ({
@@ -347,7 +434,9 @@ export function buildClash(nodes, preset, { regions = true, routing = {} } = {})
           type: 'select',
           proxies: [
             ...new Set([
-              destination(routing.services?.[ROUTING_SERVICES[index][0]]),
+              ROUTING_SERVICES[index][0] === 'media' && tagGroup && group.useForMedia
+                ? tagGroup.name
+                : destination(routing.services?.[ROUTING_SERVICES[index][0]]),
               OVERSEAS,
               SELECT,
               ...selectors,

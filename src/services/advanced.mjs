@@ -64,11 +64,14 @@ function recordName(record) {
   return record?.names?.['zh-CN'] || record?.names?.en || null;
 }
 
-function countryName(country) {
+function countryCode(country) {
   const code = country?.iso_code;
-  return /^[A-Z]{2}$/.test(code ?? '')
-    ? (country.names?.['zh-CN'] ?? regionNames.of(code) ?? country.names?.en)
-    : null;
+  return /^[A-Z]{2}$/.test(code ?? '') ? code : null;
+}
+
+function countryName(country) {
+  const code = countryCode(country);
+  return code ? (country.names?.['zh-CN'] ?? regionNames.of(code) ?? country.names?.en) : null;
 }
 
 function addressMetadata(ip, countryDb, asnDb) {
@@ -100,6 +103,7 @@ export function describeExitLocation(city, country, asn, locationProvider) {
     Number.isFinite(value) && value >= min && value <= max ? value : null;
   return {
     country: countryName(city?.country) ?? countryName(country),
+    countryCode: countryCode(city?.country) ?? countryCode(country),
     region: region || null,
     city: recordName(city?.city),
     postalCode: city?.postal?.code ?? null,

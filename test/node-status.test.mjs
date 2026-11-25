@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { setImmediate, setTimeout } from 'node:timers/promises';
 import { openStore } from '../src/storage/store.mjs';
 import { nodeStatusService } from '../src/services/node-status.mjs';
+import { nodeAttributesService } from '../src/services/node-attributes.mjs';
 
 function node(index, extra = {}) {
   return {
@@ -18,7 +19,9 @@ function node(index, extra = {}) {
 
 function driver(t, dependencies = {}) {
   const store = openStore(':memory:');
-  const service = nodeStatusService({ store, ...dependencies });
+  const { annotate, ...options } = dependencies;
+  const attributes = annotate ? nodeAttributesService({ store, now: options.now }) : undefined;
+  const service = nodeStatusService({ store, attributes, ...options });
   t.after(() => {
     service.stop();
     store.close();
@@ -32,7 +35,7 @@ function driver(t, dependencies = {}) {
     store.saveSnapshot('source', record, { nodes });
     return record;
   }
-  return { store, service, source };
+  return { store, service, source, attributes };
 }
 
 async function finished(service) {
@@ -299,4 +302,144 @@ test('manual IP quality discards a result if the row changes while it is being c
   pending.resolve({ ip: '203.0.113.42', fraudScore: 0 });
   await assert.rejects(result, { status: 409 });
   assert.equal(service.view().rows[0].status, 'unchecked');
+});
+
+test('regular batch records country and stability for the node’s attributes', async (t) => {
+  const { service, source } = driver(t, {
+    annotate: true,
+    async probe(proxy) {
+      if (proxy.name === 'Broken') throw new Error('internal');
+      return { ip: '203.0.113.51', latencyMs: 29 };
+    },
+    async locate() {
+      return { countryCode: 'JP' };
+    },
+  });
+  source('A', [node(1), node(2, { name: 'Broken' })]);
+  service.start();
+  const result = await finished(service);
+  assert.deepEqual(
+    result.rows.map(({ attributes }) => attributes.stability),
+    [
+      { samples: 1, successRate: 100, medianMs: 29 },
+      { samples: 1, successRate: 0, medianMs: null },
+    ],
+  );
+  assert.equal(result.rows[0].attributes.countryCode, 'JP');
+  assert.equal(result.rows[1].attributes.countryCode, null);
+});
+
+test('media detection only probes selected nodes and selected fixed services', async (t) => {
+  const initial = deferred();
+  const calls = [];
+  let running = 0;
+  let peak = 0;
+  const { service, source } = driver(t, {
+    annotate: true,
+    async mediaProbe(proxy, { services }) {
+      calls.push([proxy.name, ...services]);
+      running += 1;
+      peak = Math.max(peak, running);
+      await initial.promise;
+      running -= 1;
+      return { netflix: { status: 'reachable', detail: 'TLS' } };
+    },
+  });
+  source(
+    'Media',
+    Array.from({ length: 6 }, (_, index) => node(index)),
+  );
+  const view = service.view();
+  const selected = view.rows.filter((_node, index) => index !== 0 && index !== 5);
+  const nodeIds = selected.map(({ id }) => id);
+  assert.equal(view.mediaAvailable, true);
+  assert.equal(view.available, false);
+  assert.equal(calls.length, 0);
+  assert.throws(() => service.startMedia({ services: ['netflix'] }), { status: 400 });
+  assert.throws(() => service.startMedia({ nodeIds, services: ['https://custom.example.net'] }), {
+    status: 400,
+  });
+  assert.throws(
+    () => service.startMedia({ nodeIds: [nodeIds[0], 'missing'], services: ['netflix'] }),
+    { status: 409 },
+  );
+  assert.equal(calls.length, 0);
+
+  const { job } = service.startMedia({ nodeIds, services: ['netflix', 'netflix'] });
+  assert.equal(job.total, 4);
+  assert.equal(service.view().rows.filter(({ mediaState }) => mediaState === 'running').length, 2);
+  assert.equal(service.view().rows.filter(({ mediaState }) => mediaState === 'queued').length, 2);
+  initial.resolve();
+  for (let attempt = 0; attempt < 20 && service.view().mediaJob.status === 'running'; attempt++) {
+    await setTimeout(5);
+  }
+  const result = service.view();
+  assert.equal(result.mediaJob.status, 'completed');
+  assert.equal(result.mediaJob.ok, 4);
+  assert.equal(peak, 2);
+  assert.deepEqual(
+    calls,
+    selected.map(({ name }) => [name, 'netflix']),
+  );
+  assert.equal(result.rows[0].attributes.media.netflix.probe, null);
+  assert.equal(result.rows[1].attributes.media.netflix.probe.status, 'reachable');
+  assert.equal(result.rows[1].attributes.media.netflix.confirmation, null);
+  assert.equal(result.rows[1].attributes.media.disney.probe, null);
+  assert.equal(result.rows[1].attributes.stability.samples, 0);
+});
+
+test('media cancellation preserves old observations and prevents unstarted probes', async (t) => {
+  let calls = 0;
+  const { service, source, attributes } = driver(t, {
+    annotate: true,
+    async probe() {
+      return { ip: '203.0.113.17', latencyMs: 1 };
+    },
+    async mediaProbe(_node, { signal }) {
+      calls += 1;
+      await setTimeout(10_000, undefined, { signal });
+    },
+  });
+  const proxies = [node(1), node(2), node(3)];
+  const record = source('A', proxies);
+  attributes.recordMedia(record.id, proxies[0], { netflix: { status: 'reachable' } });
+  const nodeIds = service.view().rows.map(({ id }) => id);
+  const { job } = service.startMedia({ nodeIds });
+  assert.throws(() => service.start(), { status: 409 });
+  assert.equal(service.cancelMedia({ id: job.id }).job.status, 'cancelled');
+  await setImmediate();
+  const { rows, mediaJob } = service.view();
+  assert.equal(calls, 2);
+  assert.equal(mediaJob.completed, 0);
+  assert.ok(rows.every(({ mediaState }) => mediaState === 'cancelled'));
+  assert.equal(rows[0].attributes.media.netflix.probe.status, 'reachable');
+  assert.equal(rows[1].attributes.media.netflix.probe, null);
+});
+
+test('bulk tags and confirmations return updated rows and fail on stale IDs before any changes', (t) => {
+  const { service, source } = driver(t, { annotate: true });
+  source('A', [node(1), node(2)]);
+  const nodeIds = service.view().rows.map(({ id }) => id);
+  assert.throws(() => service.editTags({ nodeIds: [nodeIds[0], 'stale'], tags: ['暂不使用'] }), {
+    status: 409,
+  });
+  assert.deepEqual(
+    service.view().rows.map(({ attributes }) => attributes.tags),
+    [[], []],
+  );
+  const updated = service.editTags({
+    nodeIds,
+    tags: ['手动'],
+    operation: 'add',
+    playback: { service: 'youtube', confirmed: true },
+  });
+  assert.deepEqual(
+    updated.rows.map(({ attributes }) => attributes.tags),
+    [['手动'], ['手动']],
+  );
+  assert.ok(
+    updated.rows.every(({ attributes }) =>
+      Boolean(attributes.media.youtube.confirmation.checkedAt),
+    ),
+  );
 });

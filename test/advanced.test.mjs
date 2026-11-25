@@ -116,6 +116,7 @@ test('exit metadata uses city precision and retains country and ASN from separat
   };
   assert.deepEqual(describeExitLocation(city, country, network, 'db-ip'), {
     country: '英国',
+    countryCode: 'GB',
     region: 'England',
     city: '伦敦',
     postalCode: 'TEST',
@@ -128,6 +129,7 @@ test('exit metadata uses city precision and retains country and ASN from separat
   });
   const fallback = describeExitLocation(undefined, country, network, 'db-ip');
   assert.equal(fallback.country, '新加坡');
+  assert.equal(fallback.countryCode, 'SG');
   assert.equal(fallback.city, null);
   assert.equal(fallback.latitude, null);
   assert.equal(fallback.locationProvider, 'mmdb');

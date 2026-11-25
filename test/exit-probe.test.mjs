@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import test from 'node:test';
 import { createExitProbe } from '../src/services/exit-probe.mjs';
+import { createMediaProbe } from '../src/services/media-probe.mjs';
 
 const NODE = {
   name: 'Fixture',
@@ -108,4 +109,40 @@ test('exit probing reports a missing binary, malformed IP, and an oversized body
     request: fakeRequest(({ callback }) => respond(callback, 'a'.repeat(2048), 'a'.repeat(2049))),
   });
   await assert.rejects(oversized(NODE), /内容过大/);
+});
+
+test('media detection checks only the chosen TLS destinations via the node proxy', async (t) => {
+  const { binary, runDetails } = await fixture(t);
+  const calls = [];
+  const probe = createMediaProbe(binary, {
+    async handshake(proxy, host, signal) {
+      assert.match(proxy, /^socks5h:\/\/submeld:[a-f0-9]{48}@127\.0\.0\.1:\d+$/);
+      assert.equal(signal.aborted, false);
+      calls.push(host);
+      if (host === 'www.youtube.com') throw new Error('internal network diagnostic');
+    },
+  });
+  assert.deepEqual(await probe(NODE, { services: ['netflix', 'youtube'] }), {
+    netflix: { status: 'reachable', detail: 'TLS 握手成功' },
+    youtube: { status: 'failed', detail: 'TLS 连接未建立' },
+  });
+  assert.deepEqual(calls, ['www.netflix.com', 'www.youtube.com']);
+  const run = await runDetails();
+  await assert.rejects(stat(run.directory), { code: 'ENOENT' });
+});
+
+test('canceling a media check stops its isolated process', async (t) => {
+  const { binary, runDetails } = await fixture(t);
+  const controller = new AbortController();
+  const probe = createMediaProbe(binary, {
+    async handshake(_proxy, _host, signal) {
+      controller.abort();
+      signal.throwIfAborted();
+    },
+  });
+  await assert.rejects(probe(NODE, { services: ['disney'], signal: controller.signal }), {
+    status: 409,
+  });
+  const { pid } = await runDetails();
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
 });

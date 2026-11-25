@@ -92,7 +92,9 @@ export function sourceDiagnostics(source, operations) {
 }
 
 export function profileDiagnostics(result, operations) {
+  const group = result.tagGroup;
   return `<section class="diagnosis"><div class="preview-summary"><span><strong>${result.total}</strong> 个候选节点</span><span>${result.availableSources}/${result.selectedSources} 个可用来源</span></div>
+  ${group ? `<p class="${group.matches ? '' : 'error-detail'}">标签策略组「${escape(group.name)}」匹配 ${group.matches} 个节点。${group.matches ? '' : '调整条件后再发布。'}</p>` : ''}
   ${result.groups?.length ? `<ul class="node-list">${result.groups.map((group) => `<li><span>${escape(group.name)}</span><span>${escape(group.default)} · ${group.choices} 个选项</span></li>`).join('')}</ul>` : ''}
   ${stepTrace(result.trace, operations)}</section>`;
 }

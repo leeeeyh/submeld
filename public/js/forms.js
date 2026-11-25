@@ -1,3 +1,4 @@
+import { STREAMING_SERVICES } from './node-tags.js';
 import { escape, icon, routeLabel } from './views.js';
 
 function selected(current, value) {
@@ -94,6 +95,29 @@ function exceptionRow(item, state) {
   </div>`;
 }
 
+function tagGroupFields(group = {}) {
+  const enabled = Boolean(group.name);
+  return `<details class="field-details"${enabled ? ' open' : ''}><summary>按节点标签建立策略组</summary><div class="fields">
+    <label class="check"><input type="checkbox" name="enableTagGroup"${checked(enabled)}> 启用标签策略组</label>
+    <div class="fields" data-if="tag-group"${enabled ? '' : ' hidden'}>
+      <label>策略组名称<input name="tagGroupName" value="${escape(group.name)}" maxlength="80" placeholder="例如 低倍率日本流媒体"${enabled ? '' : ' disabled'}></label>
+      <div class="fields two">
+        <label>最高倍率<input name="tagGroupMultiplier" value="${escape(group.maxMultiplier)}" type="number" min="0" step="any" placeholder="不限"${enabled ? '' : ' disabled'}></label>
+        <label>实测出口地区代码<input name="tagGroupCountry" value="${escape(group.countryCode)}" maxlength="2" placeholder="不限，例如 JP" spellcheck="false"${enabled ? '' : ' disabled'}></label>
+      </div>
+      <div class="fields two">
+        <label>已确认播放<select name="tagGroupService"${enabled ? '' : ' disabled'}>${options(
+          [['', '不限'], ...Object.entries(STREAMING_SERVICES)],
+          group.service || '',
+        )}</select></label>
+        <label>手动标签<input name="tagGroupTag" value="${escape(group.tag)}" maxlength="40" placeholder="不限"${enabled ? '' : ' disabled'}></label>
+      </div>
+      <label class="check"><input type="checkbox" name="tagGroupMedia"${checked(group.useForMedia)}${enabled ? '' : ' disabled'}> 作为智能分流的流媒体默认线路</label>
+      <small>填写的条件须同时满足。先预览匹配结果，有匹配节点时才可发布。</small>
+    </div>
+  </div></details>`;
+}
+
 function routingFields(data, state) {
   const routing = data.routing ?? {};
   return `<details class="field-details"><summary>自定义分流</summary><div class="fields">
@@ -142,6 +166,7 @@ function profileForm(data, state, id) {
       <p class="field-note" data-preset>${escape(state.presets.find(({ id: key }) => key === (data.preset ?? 'smart'))?.description)}</p>
       <label class="check"><input type="checkbox" name="regions"${checked(data.regions !== false)}> 按识别出的地区建立测速组</label>
       ${routingFields(data, state)}
+      ${tagGroupFields(data.routing?.tagGroup)}
     </div>
     <label class="check"><input type="checkbox" name="all"${checked(all)}> 包含所有启用的订阅</label>
     <div class="choice-list" data-if="sources"${all ? ' hidden' : ''}>
@@ -289,7 +314,28 @@ export function serializeEditor(form) {
         match: row.querySelector('[data-match]').value,
         target: row.querySelector('[data-destination]').value,
       })),
+      ...(payload.target === 'mihomo' &&
+        values.has('enableTagGroup') && {
+          tagGroup: {
+            name: values.get('tagGroupName'),
+            maxMultiplier: values.get('tagGroupMultiplier'),
+            countryCode: values.get('tagGroupCountry'),
+            service: values.get('tagGroupService'),
+            tag: values.get('tagGroupTag'),
+            useForMedia: values.has('tagGroupMedia'),
+          },
+        }),
     };
+    for (const field of [
+      'enableTagGroup',
+      'tagGroupName',
+      'tagGroupMultiplier',
+      'tagGroupCountry',
+      'tagGroupService',
+      'tagGroupTag',
+      'tagGroupMedia',
+    ])
+      delete payload[field];
   }
   if ('legacyPipeline' in payload) {
     try {
@@ -323,6 +369,12 @@ export function changeEditor(event, state) {
     form.querySelector('[data-if="region-options"]').hidden = !input.checked;
   if (input.name === 'target')
     form.querySelector('[data-if="clash"]').hidden = input.value !== 'mihomo';
+  if (form.dataset.kind === 'profile' && ['target', 'enableTagGroup'].includes(input.name)) {
+    const fields = form.querySelector('[data-if="tag-group"]');
+    const active = form.elements.enableTagGroup.checked && form.elements.target.value === 'mihomo';
+    fields.hidden = !active;
+    for (const field of fields.querySelectorAll('input,select')) field.disabled = !active;
+  }
   if (input.name === 'kind' && form.dataset.kind === 'file')
     form.querySelector('[data-if="mihomo"]').hidden = input.value !== 'mihomo';
   if (input.name === 'kind' && ['sync', 'share'].includes(form.dataset.kind)) {

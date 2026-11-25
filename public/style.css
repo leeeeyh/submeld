@@ -1039,7 +1039,7 @@ details summary {
 }
 .node-status-table {
   width: 100%;
-  min-width: 950px;
+  min-width: 1080px;
   border-spacing: 0;
   table-layout: fixed;
   overflow-wrap: anywhere;
@@ -1059,13 +1059,17 @@ details summary {
   color: var(--muted);
   font-weight: 620;
 }
-.node-status-table th:nth-child(2),
-.node-status-table th:nth-child(3),
-.node-status-table th:nth-child(7) {
-  width: 15%;
+.node-status-table th:is(:nth-child(2), :nth-child(4), :nth-child(7)) {
+  width: 138px;
 }
-.node-status-table th:nth-child(5) {
-  width: 7%;
+.node-status-table th.node-status-tags {
+  width: clamp(245px, 24%, 310px);
+}
+.node-status-table th:is(:nth-child(5), :nth-child(9), :nth-child(10)) {
+  width: 80px;
+}
+.node-status-table th:nth-child(6) {
+  width: 61px;
 }
 .node-status-table .node-status-checkbox {
   width: 36px;
@@ -1074,6 +1078,44 @@ details summary {
 .node-status-table td small {
   display: block;
   margin-top: 3px;
+}
+.node-tag-list {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.node-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  max-width: 100%;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--soft);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.36;
+  text-align: left;
+}
+.node-tag:is(.positive, .manual) {
+  background: var(--accent-light);
+  color: var(--accent-strong);
+}
+.node-tag.warning {
+  background: var(--warning-light);
+  color: var(--warning);
+}
+button.node-tag:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.node-tag-edit {
+  border-style: dashed;
+  background: var(--paper);
+  color: var(--accent-strong);
 }
 .node-ippure-control {
   margin-top: 6px;
@@ -1099,6 +1141,41 @@ details summary {
 }
 .node-status-pagination {
   justify-content: flex-end;
+}
+.node-tag-dialog .dialog-foot {
+  justify-content: flex-end;
+}
+.node-tag-dialog .dialog-foot .form-error {
+  flex: 1 1 180px;
+}
+.node-tag-evidence {
+  display: grid;
+  grid-template-columns: minmax(5em, auto) minmax(0, 1fr);
+  gap: 7px 10px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--control-radius);
+  background: var(--soft);
+}
+.node-tag-evidence dt {
+  color: var(--muted);
+}
+.node-tag-evidence dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.node-tag-streaming-choices {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+}
+.node-tag-check {
+  min-height: 28px;
 }
 
 dialog {
@@ -1693,11 +1770,14 @@ input[type='checkbox'] {
     padding: 0;
     border: 0;
   }
-  .node-status-table td:is(:nth-child(2), :nth-child(3), :nth-child(6), :nth-child(7)) {
+  .node-status-table td:is(:nth-child(2), :nth-child(3), :nth-child(4), :nth-child(7), :nth-child(8)) {
     grid-column: 2 / -1;
   }
-  .node-status-table td:is(:nth-child(4), :nth-child(8)) {
+  .node-status-table td:is(:nth-child(5), :nth-child(9)) {
     grid-column: 2;
+  }
+  button.node-tag {
+    min-height: 28px;
   }
   .node-status-table td[data-label]::before {
     content: attr(data-label);

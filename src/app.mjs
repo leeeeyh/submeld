@@ -18,6 +18,8 @@ import { archivedItemsService } from './services/archived-items.mjs';
 import { sharingService } from './services/sharing.mjs';
 import { createProfileValidator } from './services/profile-validation.mjs';
 import { createExitProbe } from './services/exit-probe.mjs';
+import { createMediaProbe } from './services/media-probe.mjs';
+import { nodeAttributesService } from './services/node-attributes.mjs';
 import { nodeStatusService } from './services/node-status.mjs';
 
 const LOCAL_HOSTS = new Set(['127.0.0.1', '::1', 'localhost', '[::1]']);
@@ -36,6 +38,7 @@ export function createApp(options = {}) {
     advancedOptions = {},
     mihomoBinary = '',
     exitProbe = createExitProbe(mihomoBinary),
+    mediaProbe = createMediaProbe(mihomoBinary),
     mihomoDataDirectory,
     validateClash = createProfileValidator({
       binary: mihomoBinary,
@@ -51,14 +54,23 @@ export function createApp(options = {}) {
   const auth = sessions(password, publicUrl?.protocol === 'https:');
   const compatibility = compatibilityService(compatibilityUrl, { token: compatibilityToken });
   const advanced = advancedService({ store, compatibility, mihomoBinary, ...advancedOptions });
+  const nodeAttributes = nodeAttributesService({ store });
   const nodeStatus = nodeStatusService({
     store,
+    attributes: nodeAttributes,
     probe: exitProbe,
+    mediaProbe,
     locate: advanced.lookupExitLocation,
     checkQuality: advanced.checkIppureNode,
   });
   store.observe(advanced.notify);
-  const profiles = profileService({ store, compatibility, advanced, validateClash });
+  const profiles = profileService({
+    store,
+    compatibility,
+    advanced,
+    validateClash,
+    nodeAttributes,
+  });
   const subscriptions = subscriptionService({
     store,
     upstream,

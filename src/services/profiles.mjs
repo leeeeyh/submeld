@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   buildClash,
   explainDomain,
+  matchesTagGroup,
   mergeNodes,
   PRESETS,
   validateRouting,
@@ -9,6 +10,7 @@ import {
 } from '../domain/clash-profile.mjs';
 import { AppError } from '../domain/errors.mjs';
 import { encryptArtifact, recipientsFrom } from '../domain/encryption.mjs';
+import { nodeConnectionKey } from '../domain/node-identity.mjs';
 import { regionOf } from '../domain/regions.mjs';
 import { parseSubscription } from '../domain/parse-nodes.mjs';
 import { runPipeline } from '../domain/processors.mjs';
@@ -18,6 +20,7 @@ import { EXTRA_TARGETS } from './compatibility.mjs';
 import { createProfileValidator } from './profile-validation.mjs';
 
 const VERSION_LIMIT = 5;
+const ORIGIN = Symbol('node origin');
 
 function settings(config) {
   const { token, name, ...options } = config;
@@ -40,6 +43,7 @@ export function profileService({
   store,
   compatibility,
   advanced,
+  nodeAttributes,
   validateClash = createProfileValidator(),
 }) {
   const queue = new Map();
@@ -64,6 +68,10 @@ export function profileService({
     if (!Array.isArray(moduleIds) || moduleIds.length > 20)
       throw new AppError('最多选择 20 个处理模块');
     for (const id of moduleIds) store.get('module', id);
+    const routing = validateRouting(body.routing);
+    if (routing.tagGroup && target !== 'mihomo') {
+      throw new AppError('标签策略组适用于 Clash / Mihomo 完整配置');
+    }
     return {
       name: requiredText(body.name, '配置名称', 100),
       target,
@@ -74,7 +82,7 @@ export function profileService({
       ),
       sources: selected && [...new Set(selected)],
       regions: body.regions !== false,
-      routing: validateRouting(body.routing),
+      routing,
       ageRecipients: previous?.id === 'default' ? '' : recipientsFrom(body.ageRecipients),
       moduleIds: [...new Set(moduleIds)],
       ...pipelineFields(body),
@@ -114,14 +122,19 @@ export function profileService({
   async function materialize(config) {
     const selected = sourceRecords(config);
     const usable = selected.filter(({ snapshot }) => snapshot?.nodes?.length);
-    const batches = usable.map(({ config: source, snapshot }) => ({
+    const group = config.target === 'mihomo' ? config.routing?.tagGroup : undefined;
+    const batches = usable.map(({ id, config: source, snapshot }) => ({
       name: source.name,
-      nodes: snapshot.nodes,
+      nodes: group
+        ? snapshot.nodes.map((original) => ({
+            ...original,
+            [ORIGIN]: { id, original, key: nodeConnectionKey(original) },
+          }))
+        : snapshot.nodes,
     }));
     const trace = [];
-    let nodes = await runPipeline(mergeNodes(batches), config.pipeline ?? [], (step) =>
-      trace.push(step),
-    );
+    const merged = mergeNodes(batches);
+    let nodes = await runPipeline(merged, config.pipeline ?? [], (step) => trace.push(step));
     if (config.moduleIds?.length && nodes.length) {
       if (!advanced) throw new AppError('处理模块服务不可用', 503);
       nodes = await advanced.applyModules(config.moduleIds, nodes);
@@ -131,19 +144,50 @@ export function profileService({
       nodes = nodes.map(({ _subName, _subDisplayName, id, ...node }) => node);
     }
     nodes = mergeNodes([{ name: config.name, nodes }]);
+    const taggedNodes = group ? matchTaggedNodes(group, merged, nodes) : [];
+    if (group) nodes = nodes.map(({ [ORIGIN]: origin, ...node }) => node);
     const clash =
-      nodes.length && config.target === 'mihomo' ? buildClash(nodes, config.preset, config) : null;
+      nodes.length && config.target === 'mihomo'
+        ? buildClash(nodes, config.preset, { ...config, taggedNodes })
+        : null;
     return {
       selected,
       usable,
       nodes,
       clash,
       trace,
+      tagGroup: group ? { name: group.name, matches: taggedNodes.length } : undefined,
       traffic: selected.length === 1 ? usable[0]?.snapshot.traffic : null,
     };
   }
 
-  function summarize({ selected, usable, nodes, clash, trace }) {
+  function matchTaggedNodes(group, merged, nodes) {
+    if (typeof nodeAttributes?.describe !== 'function')
+      throw new AppError('节点标签服务未启用', 503);
+
+    // Native processors retain provenance. For compatibility processors that
+    // round-trip via YAML, only restore uniquely identifiable connection data.
+    const origins = new Map();
+    for (const node of merged) {
+      if (node['dialer-proxy']) continue;
+      const origin = node[ORIGIN];
+      if (!origin) continue;
+      origins.set(origin.key, origins.has(origin.key) ? null : origin);
+    }
+    return nodes.flatMap((node) => {
+      const key = nodeConnectionKey(node);
+      const origin = node[ORIGIN] ?? (node['dialer-proxy'] ? undefined : origins.get(key));
+      if (
+        origin &&
+        origin.key === key &&
+        matchesTagGroup(group, nodeAttributes.describe(origin.id, origin.original))
+      )
+        return [node.name];
+      return [];
+    });
+  }
+
+  function summarize({ selected, usable, nodes, clash, trace, tagGroup }) {
     const regions = new Map();
     for (const node of nodes) {
       const region = regionOf(node.name);
@@ -166,6 +210,7 @@ export function profileService({
       regions: Array.from(regions, ([name, count]) => ({ name, count })),
       nodes: nodes.slice(0, 100).map(({ name, type }) => ({ name, type })),
       trace,
+      ...(tagGroup && { tagGroup }),
     };
   }
 
@@ -212,6 +257,12 @@ export function profileService({
     try {
       const result = await materialize(config);
       if (auto && !active && !result.nodes.length) return null;
+      if (result.tagGroup && !result.tagGroup.matches) {
+        throw new AppError(
+          `标签策略组「${result.tagGroup.name}」没有匹配节点，请调整筛选条件`,
+          422,
+        );
+      }
       const plaintext = await buildArtifact(result, config.target);
       const fingerprint = digest([settings(config), plaintext]);
       if ((auto || !snapshot.paused) && active?.fingerprint === fingerprint) {

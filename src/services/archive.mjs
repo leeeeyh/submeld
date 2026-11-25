@@ -5,7 +5,7 @@ import { ARCHIVABLE_KINDS } from './archived-items.mjs';
 
 const CONFIG_KINDS = ['source', 'profile', 'file', 'sync'];
 const SETTINGS_KINDS = [...CONFIG_KINDS, 'module'];
-const FULL_KINDS = [...SETTINGS_KINDS, 'share', 'archived'];
+const FULL_KINDS = [...SETTINGS_KINDS, 'share', 'archived', 'node-attributes'];
 const RECORD_ID = /^[a-zA-Z0-9-]{1,64}$/;
 const TOKEN = /^[a-zA-Z0-9_-]{43}$/;
 
