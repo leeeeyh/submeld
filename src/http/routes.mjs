@@ -32,6 +32,7 @@ export function createRoutes({
   upstream,
   jobs,
   publicOrigin,
+  adminOrigin,
   homeProxy,
   sshTarget,
 }) {
@@ -47,7 +48,7 @@ export function createRoutes({
     if (request.headers['sec-fetch-site'] === 'cross-site') return true;
     if (!origin) return false;
     try {
-      const expected = publicOrigin || `http://${request.headers.host}`;
+      const expected = adminOrigin || `http://${request.headers.host}`;
       return new URL(origin).origin !== expected;
     } catch {
       return true;

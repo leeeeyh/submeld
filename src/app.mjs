@@ -30,6 +30,7 @@ export function createApp(options = {}) {
     dataPath = 'data/submeld.sqlite',
     password = '',
     publicBase = '',
+    adminBase = '',
     homeProxy = 'socks5h://127.0.0.1:1080',
     allowFakeIp = false,
     sshTarget = '',
@@ -50,8 +51,10 @@ export function createApp(options = {}) {
   } = options;
   const publicUrl = publicBase && new URL(publicBase);
   const publicOrigin = publicUrl?.origin ?? '';
+  const adminUrl = adminBase ? new URL(adminBase) : publicUrl;
+  const adminOrigin = adminUrl?.origin ?? '';
   const store = openStore(dataPath);
-  const auth = sessions(password, publicUrl?.protocol === 'https:');
+  const auth = sessions(password, adminUrl?.protocol === 'https:');
   const compatibility = compatibilityService(compatibilityUrl, { token: compatibilityToken });
   const advanced = advancedService({ store, compatibility, mihomoBinary, ...advancedOptions });
   const nodeAttributes = nodeAttributesService({ store });
@@ -111,6 +114,7 @@ export function createApp(options = {}) {
     upstream,
     jobs,
     publicOrigin,
+    adminOrigin,
     homeProxy,
     sshTarget,
   });

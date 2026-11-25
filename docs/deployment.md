@@ -52,6 +52,49 @@ SUBMELD_PASSWORD=replace-with-a-long-random-password
 
 管理界面和管理 API 使用登录会话。客户端配置与设备分享通过各自令牌访问。公开地址用于生成设备可访问的链接，需由实际客户端测试可达性。
 
+### 仅公开分享，管理通过 SSH
+
+应用继续监听服务器回环地址，管理页面通过 SSH 本地转发访问。管理地址与公开分享地址分别配置。
+
+```dotenv
+SUBMELD_HOST=127.0.0.1
+SUBMELD_PORT=8787
+SUBMELD_PUBLIC_URL=https://submeld.example.com
+SUBMELD_ADMIN_URL=http://127.0.0.1:18787
+SUBMELD_PUBLIC_SOCKET=/app/run/public.sock
+SUBMELD_PASSWORD=replace-with-a-long-random-password
+```
+
+`SUBMELD_ADMIN_URL` 使用实际打开管理页面的地址，包含本地转发端口。登录 Cookie 和请求来源校验使用该地址，复制分享链接使用 `SUBMELD_PUBLIC_URL`。
+
+```sh
+ssh -NT -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:18787:127.0.0.1:8787 user@your-vps
+```
+
+打开 `http://127.0.0.1:18787`。管理会话中的节点、配置和备份通过 SSH 隧道传输。
+
+可选的公开 Unix socket 仅处理带令牌的分享、配置和文件下载，允许 GET 和 HEAD。管理 API、页面和静态资源在该入口返回 404。反向代理使用与应用共享的 socket 目录，例如以下 Caddy 配置。
+
+```caddyfile
+submeld.example.com {
+    @downloads {
+        path /share/* /sub/* /files/*
+        method GET HEAD
+    }
+    handle @downloads {
+        reverse_proxy unix//run/submeld/public.sock
+    }
+    handle {
+        respond "Not Found" 404
+    }
+}
+```
+
+Docker 部署时将同一个宿主目录分别挂载到应用的 `/app/run` 和反向代理的 `/run/submeld`。目录需允许应用用户写入，反向代理用户需有权访问 socket。默认应用镜像以 UID 1000 运行。socket 权限为 0660。
+
+独立管理页面、公开下载 socket 和家宽反向 SOCKS 各自提供对应入口。应用保持一份数据库和任务调度。
+
 ## 临时家宽通道
 
 在家中的电脑上执行反向动态转发。
@@ -81,16 +124,18 @@ SUBMELD_SSH_TARGET=user@your-vps
 
 ### 服务与家宽
 
-| 变量                    | 默认值或作用                            |
-| ----------------------- | --------------------------------------- |
-| `SUBMELD_HOST`          | `127.0.0.1`                             |
-| `SUBMELD_PORT`          | `8787`                                  |
-| `SUBMELD_DATABASE`      | `data/submeld.sqlite`                   |
-| `SUBMELD_PUBLIC_URL`    | 对外访问的根地址，通常使用 HTTPS        |
-| `SUBMELD_PASSWORD`      | 管理密码                                |
-| `SUBMELD_LOCAL_FAKE_IP` | `false`，本机 HTTPS 上游的 Fake IP 兼容 |
-| `SUBMELD_HOME_PROXY`    | `socks5h://127.0.0.1:1080`              |
-| `SUBMELD_SSH_TARGET`    | 连接页中生成 SSH 命令所用的目标         |
+| 变量                    | 默认值或作用                                |
+| ----------------------- | ------------------------------------------- |
+| `SUBMELD_HOST`          | `127.0.0.1`                                 |
+| `SUBMELD_PORT`          | `8787`                                      |
+| `SUBMELD_DATABASE`      | `data/submeld.sqlite`                       |
+| `SUBMELD_PUBLIC_URL`    | 对外访问的根地址，通常使用 HTTPS            |
+| `SUBMELD_ADMIN_URL`     | 管理页面的来源地址，可设为 SSH 本地转发地址 |
+| `SUBMELD_PUBLIC_SOCKET` | 可选下载专用 Unix socket 路径               |
+| `SUBMELD_PASSWORD`      | 管理密码                                    |
+| `SUBMELD_LOCAL_FAKE_IP` | `false`，本机 HTTPS 上游的 Fake IP 兼容     |
+| `SUBMELD_HOME_PROXY`    | `socks5h://127.0.0.1:1080`                  |
+| `SUBMELD_SSH_TARGET`    | 连接页中生成 SSH 命令所用的目标             |
 
 ### 配置校验与节点状态
 

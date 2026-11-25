@@ -20,6 +20,8 @@ build/
 /logs/
 /tmp/
 /temp/
+/run/
+compose.override.yaml
 *.sqlite
 *.sqlite-*
 *.sqlite3

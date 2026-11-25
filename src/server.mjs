@@ -1,4 +1,5 @@
 import { createApp } from './app.mjs';
+import { createDownloadServer, listenDownloadSocket } from './http/download-server.mjs';
 
 const env = process.env;
 const host = env.SUBMELD_HOST || '127.0.0.1';
@@ -14,6 +15,7 @@ if (!localOnly && !password) {
 const server = createApp({
   password,
   publicBase,
+  adminBase: env.SUBMELD_ADMIN_URL,
   allowFakeIp: localOnly && !publicBase && env.SUBMELD_LOCAL_FAKE_IP === 'true',
   dataPath: env.SUBMELD_DATABASE,
   homeProxy: env.SUBMELD_HOME_PROXY,
@@ -40,4 +42,19 @@ server.listen(port, host, () => {
   const { address, port: actualPort } = server.address();
   console.log(`SubMeld http://${address.includes(':') ? `[${address}]` : address}:${actualPort}`);
 });
-for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => server.close());
+let downloads;
+if (env.SUBMELD_PUBLIC_SOCKET) {
+  downloads = createDownloadServer(server);
+  await listenDownloadSocket(downloads, env.SUBMELD_PUBLIC_SOCKET);
+  console.log('SubMeld public download socket ready');
+}
+
+let closing = false;
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.on(signal, () => {
+    if (closing) return;
+    closing = true;
+    if (downloads) downloads.close(() => server.close());
+    else server.close();
+  });
+}
