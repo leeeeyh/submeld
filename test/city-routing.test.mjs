@@ -31,10 +31,8 @@ test('city preset creates fixed groups, with an explicit reject when a region is
     proxies: available,
   });
   assert.deepEqual(groups.get('自动选择'), testGroup('自动选择', available));
-  assert.deepEqual(groups.get('新加坡'), testGroup('新加坡', ['SG backup']));
-  assert.deepEqual(groups.get('香港'), testGroup('香港', ['HK main']));
-  assert.deepEqual(groups.get('其他地区'), testGroup('其他地区', ['Unlabeled']));
-  for (const name of ['美国', '日本', '台湾']) {
+  assert.deepEqual(groups.get('其他地区'), testGroup('其他地区', available));
+  for (const name of ['美国', '新加坡', '日本', '台湾', '香港']) {
     assert.deepEqual(groups.get(name), { name, type: 'select', proxies: ['REJECT'] });
   }
   const routes = ['自动选择', '手动选择', '美国', '新加坡', '日本', '台湾', '香港', '其他地区'];
@@ -54,7 +52,7 @@ test('city preset creates fixed groups, with an explicit reject when a region is
   assert.equal(destination('US'), '美国');
 });
 
-test('only measured cities form test groups, with original node names as country fallback', () => {
+test('country and city groups use observed exits and put unmeasured labels in other regions', () => {
   const checkedAt = new Date().toISOString();
   const locations = new Map([
     [
@@ -80,8 +78,9 @@ test('only measured cities form test groups, with original node names as country
   assert.deepEqual(groups.get(tokyo), testGroup(tokyo, ['中转 03']));
   assert.equal(groups.has('美国 · 西雅图'), false);
   assert.equal(groups.has('日本 · 大阪'), false);
-  assert.deepEqual(groups.get('新加坡').proxies, ['美国 · 圣何塞']);
-  assert.deepEqual(groups.get('美国').proxies, [sanJose, '中转 04']);
+  assert.deepEqual(groups.get('新加坡').proxies, ['REJECT']);
+  assert.deepEqual(groups.get('其他地区').proxies, ['中转 04', '美国 · 圣何塞']);
+  assert.deepEqual(groups.get('美国').proxies, [sanJose]);
   assert.deepEqual(groups.get('日本').proxies, [tokyo, '中转 05']);
   assert.deepEqual(groups.get('AI 服务').proxies.slice(0, 5), [
     sanJose,
@@ -94,13 +93,23 @@ test('only measured cities form test groups, with original node names as country
 
 test('service overrides come first and the default AI route falls back to a populated country', () => {
   const names = ['US Seattle', 'JP Tokyo', 'TW secondary'];
-  const basic = fixture(names).groups;
+  const locations = new Map(
+    names.map((name, index) => [
+      name,
+      { nodeName: name, exitLocation: { countryCode: ['US', 'JP', 'TW'][index] } },
+    ]),
+  );
+  const basic = fixture(names, {}, locations).groups;
   assert.deepEqual(basic.get('AI 服务').proxies.slice(0, 3), ['美国', '日本', '自动选择']);
-  assert.equal(fixture(names.slice(1)).groups.get('AI 服务').proxies[0], '日本');
+  assert.equal(fixture(names.slice(1), {}, locations).groups.get('AI 服务').proxies[0], '日本');
 
-  const { groups } = fixture(names, {
-    services: { ai: 'TW', media: 'select', tiktok: 'HK', github: 'direct', final: 'auto' },
-  });
+  const { groups } = fixture(
+    names,
+    {
+      services: { ai: 'TW', media: 'select', tiktok: 'HK', github: 'direct', final: 'auto' },
+    },
+    locations,
+  );
   assert.equal(groups.get('AI 服务').proxies[0], '台湾');
   assert.equal(groups.get('流媒体').proxies[0], '手动选择');
   assert.equal(groups.get('TikTok').proxies[0], '香港');

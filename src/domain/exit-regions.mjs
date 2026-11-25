@@ -140,9 +140,13 @@ function measuredCity(location, code, now) {
   return city;
 }
 
-export function routingRegion(nodeName, exitLocation, { now = Date.now() } = {}) {
+export function routingRegion(
+  nodeName,
+  exitLocation,
+  { now = Date.now(), useNameFallback = true } = {},
+) {
   const measured = measuredCountry(exitLocation);
-  const label = labelInfo(nodeName);
+  const label = useNameFallback ? labelInfo(nodeName) : {};
   const country = measured ?? label.code;
   const code = PRIORITY_COUNTRIES.has(country) ? country : 'other';
   if (code === 'US' || code === 'JP') {

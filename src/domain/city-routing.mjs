@@ -109,6 +109,7 @@ export function buildCityGroups(nodes, routing = {}, locations = new Map(), test
       location?.exitLocation,
       {
         now,
+        useNameFallback: false,
       },
     );
     const country = countries.get(code);
