@@ -1,0 +1,11 @@
+services:
+  submeld:
+    build: .
+    network_mode: host
+    env_file: .env
+    volumes:
+      - submeld-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  submeld-data:

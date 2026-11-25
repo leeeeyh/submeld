@@ -1,0 +1,22 @@
+{
+  "name": "submeld",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "^5.3.0",
+    "@phosphor-icons/web": "^2.1.2",
+    "age-encryption": "^0.3.1",
+    "ipaddr.js": "^2.5.0",
+    "mmdb-lib": "^3.0.5",
+    "socks-proxy-agent": "^10.1.0",
+    "yaml": "^2.9.1"
+  }
+}
