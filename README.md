@@ -64,7 +64,7 @@ SubMeld 的应用代码、界面、品牌与测试样本独立实现。与 Sub-S
 
 流媒体列显示 Netflix、Disney+ 和 YouTube 的 TLS 连通性。请在客户端实际播放后，点击相应服务列记录播放确认和地区。确认与探测记录会保留时间，并在过期或检测到出口变化时标记过期。完整 Mihomo 配置可用这些标签建立策略组，组合最高倍率、实测国家或地区、已确认播放和手动标签。可在「导出配置」预览匹配节点数，再发布。筛选条件没有匹配节点时，发布会提示调整条件。
 
-设置 `SUBMELD_MMDB_CITY_PATH` 可通过本地 MMDB 补充出口的省州、城市与估算坐标。邮编和精度半径在数据库有记录时显示。国家和网络运营方也可分别从 `SUBMELD_MMDB_COUNTRY_PATH` 和 `SUBMELD_MMDB_ASN_PATH` 读取。可使用 DB-IP City Lite 的 MMDB 文件，定期更新能让归属地更接近当前分配情况。[DB-IP City Lite](https://db-ip.com/db/download/ip-to-city-lite)
+设置 `SUBMELD_MMDB_CITY_PATH` 可通过本地 MMDB 补充出口的省州、城市与估算坐标。时区优先使用数据库记录，缺失时根据坐标在本地估算。邮编和精度半径在数据库有记录时显示。国家和网络运营方也可分别从 `SUBMELD_MMDB_COUNTRY_PATH` 和 `SUBMELD_MMDB_ASN_PATH` 读取。可使用 DB-IP City Lite 的 MMDB 文件，定期更新能让归属地更接近当前分配情况。[DB-IP City Lite](https://db-ip.com/db/download/ip-to-city-lite)
 
 在「进阶工具」打开批量入口 IP 查询，选择已经刷新的订阅，即可查看其中节点的 A / AAAA 记录。重复主机只解析一次。查询读取节点快照，导出配置不会被改写。配置 MMDB 后可同时查看归属地与 ASN。默认使用系统 DNS，常见 Fake IP 段会单独标注。手动选用 Google 公共 DNS 时，只向该服务传送入口域名。结果描述 DNS 解析时的入口地址，实际出口需要通过节点发起连接确认。
 

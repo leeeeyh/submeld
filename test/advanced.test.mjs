@@ -112,7 +112,7 @@ test('exit metadata uses city precision and retains country and ASN from separat
     subdivisions: [{ names: { en: 'England' } }, { names: { en: 'England' } }],
     city: { names: { 'zh-CN': '伦敦', en: 'London' } },
     postal: { code: 'TEST' },
-    location: { latitude: 0, longitude: 0, accuracy_radius: 30 },
+    location: { latitude: 0, longitude: 0, accuracy_radius: 30, time_zone: 'Europe/London' },
   };
   assert.deepEqual(describeExitLocation(city, country, network, 'db-ip'), {
     country: '英国',
@@ -122,6 +122,8 @@ test('exit metadata uses city precision and retains country and ASN from separat
     postalCode: 'TEST',
     latitude: 0,
     longitude: 0,
+    timezone: 'Europe/London',
+    timezoneSource: 'mmdb',
     accuracyRadius: 30,
     asn: 64500,
     organization: 'Fixture Network',
@@ -132,7 +134,23 @@ test('exit metadata uses city precision and retains country and ASN from separat
   assert.equal(fallback.countryCode, 'SG');
   assert.equal(fallback.city, null);
   assert.equal(fallback.latitude, null);
+  assert.equal(fallback.timezone, null);
+  assert.equal(fallback.timezoneSource, null);
   assert.equal(fallback.locationProvider, 'mmdb');
+});
+
+test('exit timezone falls back to local coordinate lookup when the city database has no valid zone', () => {
+  const metadata = describeExitLocation({
+    location: {
+      latitude: 35.6895,
+      longitude: 139.6917,
+      time_zone: 'zone not recognized',
+    },
+  });
+  assert.equal(metadata.timezone, 'Asia/Tokyo');
+  assert.equal(metadata.timezoneSource, 'coordinates');
+  const incomplete = describeExitLocation({ location: { latitude: 35.6895 } });
+  assert.equal(incomplete.timezone, null);
 });
 
 test('an unreadable optional city database leaves the exit IP check usable', async (t) => {

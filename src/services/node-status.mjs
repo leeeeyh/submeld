@@ -4,6 +4,7 @@ import { domainToASCII } from 'node:url';
 import { AppError } from '../domain/errors.mjs';
 import { canonicalValue } from '../domain/node-identity.mjs';
 import { MEDIA_SERVICES } from '../domain/node-media.mjs';
+import { timeZoneName } from '../domain/time-zone.mjs';
 import { isProbeSupported } from './exit-probe.mjs';
 import { MEDIA_PROBE_STATUSES } from './node-attributes.mjs';
 
@@ -25,6 +26,8 @@ const EMPTY_RESULT = Object.freeze({
   region: null,
   city: null,
   postalCode: null,
+  timezone: null,
+  timezoneSource: null,
   latitude: null,
   longitude: null,
   accuracyRadius: null,
@@ -77,6 +80,11 @@ function metadata(result) {
     typeof code === 'string' && /^[a-z]{2}$/i.test(code) ? code.toUpperCase() : null;
   const provider = result?.locationProvider ?? result?.provider;
   output.locationProvider = ['db-ip', 'mmdb'].includes(provider) ? provider : null;
+  output.timezone = timeZoneName(result?.timezone);
+  const timezoneSource = result?.timezoneSource;
+  if (output.timezone && ['mmdb', 'coordinates'].includes(timezoneSource)) {
+    output.timezoneSource = timezoneSource;
+  }
   return output;
 }
 

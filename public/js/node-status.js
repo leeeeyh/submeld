@@ -41,6 +41,7 @@ const NODE_COLUMNS = [
   ['ip', 'IP'],
   ['location', '归属地'],
   ['protocol', '协议'],
+  ['timezone', '时区'],
   ['purity', '纯净度 / 风险分'],
   ['multiplier', '倍率'],
   ['residential', '住宅 IP'],
@@ -69,7 +70,7 @@ export function nodeStatusPage() {
               .map(([key, [name]]) => `<option value="${key}">${name}</option>`)
               .join('')}
           </select></label>
-          <label>搜索<input type="search" name="search" placeholder="节点名、IP、地区或标签"></label>
+          <label>搜索<input type="search" name="search" placeholder="节点名、IP、地区、时区或标签"></label>
           <label>手动标签<select name="tag"><option value="all">全部标签</option></select></label>
           <label>最高倍率<input type="number" name="multiplier" step="any" min="0" placeholder="不限，例如 1"></label>
           <label>已确认播放<select name="playback"><option value="all">不限</option><option value="any">至少一项已确认</option>
@@ -213,6 +214,9 @@ function rowMarkup(row, selected, quality) {
     ip: `<code>${escape(row.exitIp || '—')}</code>`,
     location: locationDetails(row),
     protocol: escape(row.type || '—'),
+    timezone: row.timezone
+      ? `<code>${escape(row.timezone)}</code>${row.timezoneSource === 'coordinates' ? '<small title="根据出口 IP 的地理坐标估算">估算</small>' : ''}`
+      : '—',
     purity: scoreMarkup(result) + qualityControl(row, quality),
     multiplier: Number.isFinite(multiplier)
       ? `<span title="从节点名称识别">${escape(multiplier)}×</span>`
@@ -286,6 +290,7 @@ function matchesSearch(row, words) {
     row.region,
     row.city,
     row.postalCode,
+    row.timezone,
     row.asn,
     row.organization,
     row.attributes?.countryCode,

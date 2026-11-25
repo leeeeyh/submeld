@@ -7,6 +7,7 @@ import { AppError } from '../domain/errors.mjs';
 import { yamlText } from '../domain/clash-profile.mjs';
 import { parseSubscription } from '../domain/parse-nodes.mjs';
 import { runPipeline, validatePipeline } from '../domain/processors.mjs';
+import { exitTimeZone } from '../domain/time-zone.mjs';
 import {
   choice,
   optionalText,
@@ -101,14 +102,17 @@ export function describeExitLocation(city, country, asn, locationProvider) {
   const region = [...new Set(subdivisions.map(recordName).filter(Boolean))].join(' / ');
   const finite = (value, min, max) =>
     Number.isFinite(value) && value >= min && value <= max ? value : null;
+  const latitude = finite(city?.location?.latitude, -90, 90);
+  const longitude = finite(city?.location?.longitude, -180, 180);
   return {
     country: countryName(city?.country) ?? countryName(country),
     countryCode: countryCode(city?.country) ?? countryCode(country),
     region: region || null,
     city: recordName(city?.city),
     postalCode: city?.postal?.code ?? null,
-    latitude: finite(city?.location?.latitude, -90, 90),
-    longitude: finite(city?.location?.longitude, -180, 180),
+    latitude,
+    longitude,
+    ...exitTimeZone(city?.location?.time_zone, latitude, longitude),
     accuracyRadius: finite(city?.location?.accuracy_radius, 1, 20_000),
     asn: asn?.autonomous_system_number ?? null,
     organization: asn?.autonomous_system_organization ?? null,

@@ -755,3 +755,48 @@ test('quality stays visible throughout a long batch and expires after completion
   timestamp += fourteenMinutes;
   assert.ok(service.view().rows.every(({ quality }) => !quality));
 });
+
+test('node rows preserve valid timezone names and safely classify their source', async (t) => {
+  const locations = new Map([
+    ['192.0.2.1', { timezone: 'Asia/Tokyo', timezoneSource: 'mmdb' }],
+    ['192.0.2.2', { timezone: 'America/Indiana/Indianapolis', timezoneSource: 'coordinates' }],
+    ['192.0.2.3', { timezone: 'GMT', timezoneSource: 'mmdb' }],
+    ['192.0.2.4', { timezone: 'UTC', timezoneSource: 'unrecognized' }],
+    ['192.0.2.5', { timezone: 'Mars/Unknown', timezoneSource: 'coordinates' }],
+    ['192.0.2.6', { timezone: 'Asia/' + 'X'.repeat(130), timezoneSource: 'mmdb' }],
+    ['192.0.2.7', { timezone: 'file:///path', timezoneSource: 'mmdb' }],
+    ['192.0.2.8', { timezone: 'Etc/GMT+5', timezoneSource: 'coordinates' }],
+    ['192.0.2.9', {}],
+  ]);
+  const { service, source } = driver(t, {
+    async probe({ name }) {
+      return { ip: '192.0.2.' + name.split(' ').at(-1), latencyMs: 10 };
+    },
+    async locate(ip) {
+      return locations.get(ip);
+    },
+  });
+  source(
+    'A',
+    Array.from({ length: locations.size }, (_, index) => node(index + 1)),
+  );
+  assert.ok(
+    service.view().rows.every(({ timezone, timezoneSource }) => !timezone && !timezoneSource),
+  );
+  service.start();
+  const result = await finished(service);
+  assert.deepEqual(
+    result.rows.map(({ timezone, timezoneSource }) => [timezone, timezoneSource]),
+    [
+      ['Asia/Tokyo', 'mmdb'],
+      ['America/Indiana/Indianapolis', 'coordinates'],
+      ['GMT', 'mmdb'],
+      ['UTC', null],
+      [null, null],
+      [null, null],
+      [null, null],
+      ['Etc/GMT+5', 'coordinates'],
+      [null, null],
+    ],
+  );
+});

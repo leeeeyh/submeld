@@ -1070,7 +1070,7 @@ details summary {
 }
 .node-status-table {
   --node-source-width: 150px;
-  width: 3170px;
+  width: 3330px;
   border-spacing: 0;
   table-layout: fixed;
   overflow-wrap: anywhere;
@@ -1109,6 +1109,9 @@ details summary {
 }
 .node-status-table th:is([data-field='protocol'], [data-field='multiplier']) {
   width: 79px;
+}
+.node-status-table th[data-field='timezone'] {
+  width: 160px;
 }
 .node-status-table th[data-field='purity'] {
   width: 146px;
