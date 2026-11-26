@@ -1,4 +1,6 @@
-# SubMeld（合流）
+# SubMeld
+
+**简体中文** | [English](README.en.md)
 
 自托管的订阅聚合与配置发布工具。把多个上游订阅整理成稳定的客户端链接，支持临时通过家宽拉取订阅，并用节点标签构建分流策略。
 
@@ -97,6 +99,8 @@ npm start
 
 播放确认由用户在实际播放后记录，筛选时会检查其时效与出口是否变化。时区显示当地当前的 UTC 偏移，包含夏令时。
 
+IPPure 单节点查询与自动批量更新分开配置。批量默认关闭，需取得 IPPure 明确授权并设置 `SUBMELD_IPPURE_BATCH_AUTHORIZED=true`，队列逐个请求并遵守服务端限流。单节点查询可用不代表「更新全部」已包含 IPPure。
+
 IP、地理位置、纯净度与播放检测的依赖和边界见[兼容与检测说明](docs/compatibility.md)。
 
 ## 部署
@@ -108,7 +112,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-默认监听回环地址。公开访问时配置管理密码、公开 HTTPS 地址和反向代理。
+管理端默认监听回环地址，可通过 SSH 隧道访问。公网只需开放订阅下载入口；使用独立下载 socket 时，反向代理不接入管理页面和 API。需要公开管理端时，请另行配置管理密码和 HTTPS。
 
 家宽通道、配置项、可选二进制和数据文件的安装方法见[部署指南](docs/deployment.md)。
 
@@ -135,7 +139,7 @@ docs/          部署、兼容和数据说明
 npm test
 ```
 
-开发约定和测试方式见[贡献指南](CONTRIBUTING.md)。GitHub Actions 会在提交和 Pull Request 时安装锁定依赖并运行测试。
+开发约定和测试方式见[贡献指南](CONTRIBUTING.md)。公开仓库或提交变更前，参照[公开发布检查](docs/public-release.md)核对历史、凭据和工作流。安全问题请参阅[安全报告说明](SECURITY.md)。GitHub Actions 会在提交和 Pull Request 时安装锁定依赖并运行测试。
 
 ## 数据与第三方服务
 

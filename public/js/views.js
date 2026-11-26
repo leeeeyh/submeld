@@ -64,13 +64,13 @@ export function emptyState(glyph, title, description) {
 }
 
 export function brand() {
-  return `<div class="brand"><span class="brand-mark">${icon('git-merge')}</span><span><strong>合流</strong><small>SubMeld</small></span></div>`;
+  return `<div class="brand"><span class="brand-mark">${icon('git-merge')}</span><span><strong>SubMeld</strong></span></div>`;
 }
 
 export function shell(view, state, body, canLogout) {
   return `<div class="workspace">
     <aside class="sidebar">
-      <a class="brand-link" href="#overview" aria-label="合流首页">${brand()}</a>
+      <a class="brand-link" href="#overview" aria-label="SubMeld 首页">${brand()}</a>
       <nav aria-label="工作区导航">
         ${NAV.map(([id, symbol, text]) => `<a class="nav-link${view === id ? ' selected' : ''}" href="#${id}"${view === id ? ' aria-current="page"' : ''}>${icon(symbol)}<span>${text}</span></a>`).join('')}
       </nav>
