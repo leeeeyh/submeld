@@ -336,19 +336,38 @@ function rulePreview(rules) {
   </details>`;
 }
 
+function profileListItem(state, profile, selectedId) {
+  const format = state.targets.find(([id]) => id === profile.target)?.[1] || profile.target;
+  const label = profile.busy
+    ? '正在校验'
+    : profile.draft
+      ? '有未发布修改'
+      : profile.active
+        ? '已发布'
+        : '未发布';
+  return `<button type="button" class="profile-list-item" data-action="select-profile" data-id="${escape(profile.id)}"${profile.id === selectedId ? ' aria-current="true"' : ''}>
+    <span class="profile-list-icon">${icon('file-code')}</span>
+    <span class="profile-list-text"><span class="profile-list-name">${escape(profile.name)}${profile.id === 'default' ? '<span class="profile-default">默认</span>' : ''}</span>
+      <small>${escape(format)}</small><small class="${profile.draft ? 'profile-draft' : ''}">${label}</small></span>
+  </button>`;
+}
+
 export function profiles(state, preview, history, selectedId = 'default') {
   const profile =
     state.profiles.find(({ id }) => id === selectedId) ??
     state.profiles.find(({ id }) => id === 'default');
   const targetName = state.targets.find(([id]) => id === profile.target)?.[1] || profile.target;
   return `${heading('导出配置', '为不同设备或用途保存配置，分别管理策略、来源和发布版本。', action('新建配置', 'plus', 'new-profile', '', 'primary'))}
-    <section class="panel profile-picker" aria-label="配置选择">
-      <label>当前配置<select data-profile-select aria-label="当前配置">${state.profiles.map((item) => `<option value="${escape(item.id)}"${item.id === profile.id ? ' selected' : ''}>${escape(item.name)}${item.id === 'default' ? ' · 默认' : ''}</option>`).join('')}</select></label>
-      <div class="actions">${action('复制为新配置', 'copy', 'copy-profile-config', profile.id)}${action('创建分享', 'link-simple', 'share-profile', profile.id, '', !profile.active)}</div>
-    </section>
-    <section class="panel detail-panel">
+    <div class="profiles-layout">
+      <aside class="panel profiles-sidebar">
+        <div class="panel-header profile-list-header"><h2>配置列表</h2><small>${state.profiles.length} 份</small></div>
+        <nav class="profiles-nav" aria-label="导出配置列表">${state.profiles.map((item) => profileListItem(state, item, profile.id)).join('')}</nav>
+      </aside>
+    <section class="panel detail-panel profiles-content">
       <div class="panel-header"><div><h2>${escape(profile.name)}</h2><p>${escape(targetName)} · ${profile.sources == null ? '包含所有启用的订阅' : `选定 ${profile.sources.length} 个订阅来源`}</p></div><div class="actions">
           ${action('编辑草稿', 'pencil-simple', 'edit-profile', profile.id)}
+          ${action('复制为新配置', 'copy', 'copy-profile-config', profile.id)}
+          ${action('创建分享', 'link-simple', 'share-profile', profile.id, '', !profile.active)}
           ${action('复制链接', 'copy', 'copy-profile', profile.id, 'primary', !profile.active)}
         </div></div>
         ${history(profile)}
@@ -358,7 +377,7 @@ export function profiles(state, preview, history, selectedId = 'default') {
         <div class="panel-end">${action('下载配置', 'download-simple', 'download-profile', profile.id, 'quiet', !profile.active)}
           ${action(profile.busy ? '正在校验' : '校验并发布', 'check', 'publish-profile', profile.id, profile.draft || profile.paused ? 'primary' : '', profile.busy)}
           ${action('重置分享链接', 'key', 'rotate-profile', profile.id, 'quiet')}</div>
-    </section>`;
+    </section></div>`;
 }
 
 export function home(state) {

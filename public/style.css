@@ -724,20 +724,102 @@ pre,
   color: var(--ink);
   font-family: var(--mono);
 }
-.profile-picker {
+.profiles-layout {
+  display: grid;
+  grid-template-columns: minmax(200px, 244px) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+.profiles-sidebar {
+  position: sticky;
+  top: 24px;
+}
+.profile-list-header {
+  padding: 16px;
+}
+.profile-list-header small {
+  color: var(--muted);
+}
+.profiles-nav {
+  display: grid;
+  gap: 4px;
+  max-height: calc(100dvh - 248px);
+  overflow: auto;
+  padding: 8px;
+}
+.profile-list-item {
   display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 14px;
-  margin-bottom: 16px;
-  padding: 18px 19px;
-}
-.profile-picker > label {
-  flex: 1 1 260px;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
   min-width: 0;
+  padding: 12px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--control-radius);
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
 }
-.profile-picker .actions {
+.profile-list-item:hover {
+  background: var(--soft);
+}
+.profile-list-item[aria-current='true'] {
+  border-color: #c4dfd5;
+  background: var(--accent-light);
+}
+.profile-list-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 20px;
+}
+.profile-list-item[aria-current='true'] .profile-list-icon {
+  color: var(--accent);
+}
+.profile-list-text {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+.profile-list-name {
+  font-weight: 650;
+  line-height: 1.45;
+}
+.profile-default {
+  display: inline-block;
+  margin-left: 6px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
+}
+.profile-list-text small {
+  color: var(--muted);
+  font-size: 11px;
+}
+.profile-list-text .profile-draft {
+  color: var(--warning);
+}
+.profiles-content .panel-header {
   flex-wrap: wrap;
+}
+.profiles-content .panel-header > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.profiles-content .panel-header .actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 985px) {
+  .profiles-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .profiles-sidebar {
+    position: static;
+  }
+  .profiles-nav {
+    max-height: 264px;
+  }
 }
 .profile-groups {
   display: grid;

@@ -128,6 +128,14 @@ function render() {
       (preview?.nodeDetails ?? preview?.nodes ?? []).map((node) => [node.name, node]),
     );
     for (const name of profileMemberPages.keys()) renderProfileGroup(name);
+    const list = app.querySelector('.profiles-nav');
+    const selected = list?.querySelector('[aria-current="true"]');
+    if (selected) {
+      const container = list.getBoundingClientRect();
+      const item = selected.getBoundingClientRect();
+      if (item.top < container.top) list.scrollTop -= container.top - item.top;
+      else if (item.bottom > container.bottom) list.scrollTop += item.bottom - container.bottom;
+    }
   }
   const exitForm = app.querySelector('#ippure-exit-form');
   if (exitForm && !exitForm.elements.sourceId.disabled) void loadIpPureNodes(exitForm);
@@ -364,6 +372,11 @@ const actions = {
       await load().catch((error) => notify(error.message, 'error'));
     });
   },
+  async 'select-profile'(id) {
+    if (id === selectedProfileId) return;
+    selectProfile(id);
+    await load();
+  },
   async 'copy-profile-config'(id) {
     const { id: copiedId } = await request(`/api/profiles/${id}/copy`, {
       method: 'POST',
@@ -581,15 +594,6 @@ document.addEventListener('click', async (event) => {
 document.addEventListener('change', async (event) => {
   const { target } = event;
   if (target.closest('#edit-form')) return changeEditor(event, state);
-  if (target.matches('[data-profile-select]')) {
-    selectProfile(target.value);
-    try {
-      await load();
-    } catch (error) {
-      notify(error.message, 'error');
-    }
-    return;
-  }
   if (target.form?.id === 'ippure-exit-form') {
     if (target.name === 'sourceId') return loadIpPureNodes(target.form);
     target.form.querySelector('[data-tool-result]').hidden = true;
