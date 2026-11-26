@@ -807,6 +807,23 @@ pre,
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.profile-source-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 16px;
+}
+.profile-source-summary > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.profile-source-summary p {
+  margin: 2px 0 0;
+  color: var(--muted);
+}
 .profiles-content .panel-header .actions {
   flex-wrap: wrap;
 }

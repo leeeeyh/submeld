@@ -90,6 +90,12 @@ test('multiple profiles isolate sources, drafts, filters, links and version roll
   assert.equal(parse(fullBefore).proxies.length, 1);
   assert.ok(parse(fullBefore)['proxy-groups'].length);
   assert.deepEqual(Object.keys(parse(await (await send(nodesPath)).text())), ['proxies']);
+  const sourcesPath = '/api/profiles/' + copied.id + '/sources';
+  assert.equal((await send(sourcesPath, 'PUT', {})).status, 400);
+  assert.equal((await send(sourcesPath, 'PUT', { sources: ['removed'] })).status, 404);
+  await api(sourcesPath, 'PUT', { sources: [b.id, b.id] });
+  assert.deepEqual(await api('/api/profiles/' + copied.id), { ...copyConfig, sources: [b.id] });
+  assert.equal(await (await send(fullPath)).text(), fullBefore);
   const edited = {
     ...copyConfig,
     name: 'AI revised',
@@ -97,7 +103,6 @@ test('multiple profiles isolate sources, drafts, filters, links and version roll
     routing: { ...copyConfig.routing, groupFilters: {} },
   };
   await api('/api/profiles/' + copied.id, 'PUT', edited);
-  assert.equal(await (await send(fullPath)).text(), fullBefore);
   assert.equal(
     (await api('/api/profiles/' + copied.id + '/preview?draft=true')).nodes[0].name.startsWith(
       'Beta-',
@@ -119,12 +124,18 @@ test('multiple profiles isolate sources, drafts, filters, links and version roll
   assert.equal((await send('/api/profiles/default', 'DELETE')).status, 400);
   const another = await api('/api/profiles/' + created.id + '/copy', 'POST', {});
   assert.notEqual((await api('/api/profiles/' + another.id)).name, edited.name);
+  await api('/api/profiles/' + another.id + '/publish', 'POST', {});
+  const anotherPath = (await api('/api/state')).profiles.find(({ id }) => id === another.id).path;
+  assert.equal((await send(anotherPath)).status, 200);
   await api('/api/profiles/' + another.id, 'DELETE');
+  assert.equal((await send(anotherPath)).status, 404);
   await api('/api/archived', 'POST', { kind: 'profile', id: copied.id });
   assert.equal((await send(fullPath)).status, 404);
   s = await api('/api/state');
   const archived = s.archived.find((x) => x.resource === copied.id);
   await api('/api/archived/' + archived.id + '/restore', 'POST', {});
+  await api(sourcesPath, 'PUT', { sources: null });
+  assert.equal((await api('/api/profiles/' + copied.id + '/preview?draft=true')).total, 2);
   assert.equal(await (await send(fullPath)).text(), fullBefore);
   assert.equal(await (await send(original.path)).text(), baselineText);
 });

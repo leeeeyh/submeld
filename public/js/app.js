@@ -8,6 +8,8 @@ import {
   drawEditor,
   editException,
   editPipeline,
+  profileSourceFields,
+  selectedProfileSources,
   serializeEditor,
   showText,
 } from './forms.js';
@@ -402,6 +404,19 @@ const actions = {
       state,
     );
   },
+  'edit-profile-sources'(id) {
+    const profile = state.profiles.find((item) => item.id === id);
+    openPanel(
+      '选择订阅来源',
+      `<form id="profile-sources-form" class="fields" data-id="${views.escape(id)}">
+      ${profileSourceFields(profile.sources, state.sources)}
+      <p class="field-note">保存草稿后，点击「校验并发布」更新订阅链接。</p>
+      <p class="form-error" role="alert" hidden></p>
+      <div class="actions">${views.action('取消', 'x', 'close-editor')}
+        <button type="submit" class="button primary">保存草稿</button></div>
+    </form>`,
+    );
+  },
   'close-editor': () => editor.close(),
   'copy-output': () => copy(editor.querySelector('.output').textContent, '已复制内容'),
   'copy-command': () => copy(state.home.command, '已复制连接命令'),
@@ -512,8 +527,14 @@ const actions = {
     notify(result.ok ? '同步完成' : result.error, result.ok ? 'success' : 'error');
   },
   async 'delete-item'(id, trigger) {
-    if (!(await confirm('删除这条记录', '删除后需要重新添加。', '删除'))) return;
-    await request(`/api/${endpoints[trigger.dataset.kind]}/${id}`, { method: 'DELETE' });
+    const kind = trigger.dataset.kind;
+    const profile = kind === 'profile' && state.profiles.find((item) => item.id === id);
+    const title = profile ? `删除「${profile.name}」？` : '删除这条记录';
+    const detail = profile
+      ? '此配置及其版本历史会被删除，配置的下载链接会失效。'
+      : '删除后需要重新添加。';
+    if (!(await confirm(title, detail, '删除'))) return;
+    await request(`/api/${endpoints[kind]}/${id}`, { method: 'DELETE' });
     editor.close();
     notify('已删除');
     await load();
@@ -593,6 +614,10 @@ document.addEventListener('click', async (event) => {
 
 document.addEventListener('change', async (event) => {
   const { target } = event;
+  if (target.name === 'sourceScope' && target.form?.querySelector('[data-if="sources"]')) {
+    target.form.querySelector('[data-if="sources"]').hidden = target.value === 'all';
+    return;
+  }
   if (target.closest('#edit-form')) return changeEditor(event, state);
   if (target.form?.id === 'ippure-exit-form') {
     if (target.name === 'sourceId') return loadIpPureNodes(target.form);
@@ -735,6 +760,15 @@ const tools = {
     const asn = result.asn ? `AS${result.asn.number} ${result.asn.organization}` : '无 ASN 记录';
     showResult(form, `${views.escape(country)} · ${views.escape(asn)}`);
   },
+  async 'profile-sources-form'(form) {
+    await request(`/api/profiles/${form.dataset.id}/sources`, {
+      method: 'PUT',
+      body: { sources: selectedProfileSources(new FormData(form)) },
+    });
+    editor.close();
+    await load();
+    notify('已保存订阅来源草稿');
+  },
   async 'domain-form'(form) {
     const body = Object.fromEntries(new FormData(form));
     const result = await request(`/api/profiles/${form.dataset.id}/match`, {
@@ -802,7 +836,7 @@ document.addEventListener('submit', async (event) => {
       await load();
     }
   } catch (error) {
-    if (form.isConnected && (form.id !== 'edit-form' || editor.open)) {
+    if (form.isConnected && (!form.closest('dialog') || editor.open)) {
       message.textContent = error.message;
       message.hidden = false;
     } else {

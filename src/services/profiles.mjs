@@ -65,6 +65,16 @@ export function profileService({
     ...EXTRA_TARGETS.map(([key, label]) => [key, label, true]),
   ];
 
+  function validateSources(value) {
+    if (value === null) return null;
+    if (!Array.isArray(value) || value.some((id) => typeof id !== 'string'))
+      throw new AppError('请选择订阅来源');
+    const ids = [...new Set(value)];
+    if (ids.some((id) => !store.exists('source', id)))
+      throw new AppError('订阅来源已移除，请重新选择', 404);
+    return ids;
+  }
+
   function validate(body, previous) {
     const target = choice(
       body.target ?? 'mihomo',
@@ -73,8 +83,7 @@ export function profileService({
     );
     if (previous?.id === 'default' && target !== 'mihomo')
       throw new AppError('默认配置使用完整的 Clash 格式');
-    if (body.sources !== null && !Array.isArray(body.sources)) throw new AppError('请选择订阅来源');
-    const selected = body.sources?.map((id) => store.get('source', id).id) ?? null;
+    const sources = validateSources(body.sources);
     const moduleIds = body.moduleIds ?? [];
     if (!Array.isArray(moduleIds) || moduleIds.length > 20)
       throw new AppError('最多选择 20 个处理模块');
@@ -98,7 +107,7 @@ export function profileService({
       name: requiredText(body.name, '配置名称', 100),
       target,
       preset,
-      sources: selected && [...new Set(selected)],
+      sources,
       regions: preset === 'qx-regions' || body.regions !== false,
       routing,
       ageRecipients: previous?.id === 'default' ? '' : recipientsFrom(body.ageRecipients),
@@ -593,6 +602,13 @@ export function profileService({
     edit(id, body) {
       const previous = store.get('profile', id);
       return store.edit('profile', previous, validate(body, previous));
+    },
+    editSources(id, value) {
+      const previous = store.get('profile', id);
+      return store.edit('profile', previous, {
+        ...previous.config,
+        sources: validateSources(value),
+      });
     },
     rotate(id) {
       const profile = store.get('profile', id);

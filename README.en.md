@@ -44,7 +44,7 @@ New installations use the smart-routing preset. Regional and city routing, QX-st
 
 ## Profiles, publication, and sharing
 
-Each profile has its own subscription sources, routing policies, tag filters, URL, and publication history. The default profile remains available. Creating or editing another profile keeps existing client URLs associated with their original profiles.
+Each profile has its own subscription sources, routing policies, tag filters, URL, and publication history. The default profile remains available. Other profiles can be deleted when no file, sync job, or share references them. Each profile can track all enabled subscriptions or use a selected list. Creating or editing another profile keeps existing client URLs associated with their original profiles.
 
 Profile edits are saved as drafts. Clients receive the most recent successfully published version. Refreshing a source updates published profiles; upstream failures retain the last successful node cache.
 

@@ -352,6 +352,17 @@ function profileListItem(state, profile, selectedId) {
   </button>`;
 }
 
+function profileSourcesLabel(profile, sources) {
+  if (profile.sources == null) return '全部启用的订阅';
+  const chosen = new Set(profile.sources);
+  const labels = sources
+    .filter(({ id }) => chosen.has(id))
+    .map(({ name, enabled }) => (enabled ? name : `${name}（已停用）`));
+  const missing = chosen.size - labels.length;
+  if (missing) labels.push(`${missing} 个来源已移除`);
+  return labels.join('、') || '未选择订阅';
+}
+
 export function profiles(state, preview, history, selectedId = 'default') {
   const profile =
     state.profiles.find(({ id }) => id === selectedId) ??
@@ -364,12 +375,17 @@ export function profiles(state, preview, history, selectedId = 'default') {
         <nav class="profiles-nav" aria-label="导出配置列表">${state.profiles.map((item) => profileListItem(state, item, profile.id)).join('')}</nav>
       </aside>
     <section class="panel detail-panel profiles-content">
-      <div class="panel-header"><div><h2>${escape(profile.name)}</h2><p>${escape(targetName)} · ${profile.sources == null ? '包含所有启用的订阅' : `选定 ${profile.sources.length} 个订阅来源`}</p></div><div class="actions">
+      <div class="panel-header"><div><h2>${escape(profile.name)}</h2><p>${escape(targetName)}</p></div><div class="actions">
           ${action('编辑草稿', 'pencil-simple', 'edit-profile', profile.id)}
           ${action('复制为新配置', 'copy', 'copy-profile-config', profile.id)}
           ${action('创建分享', 'link-simple', 'share-profile', profile.id, '', !profile.active)}
           ${action('复制链接', 'copy', 'copy-profile', profile.id, 'primary', !profile.active)}
+          ${profile.id === 'default' ? '' : `<button type="button" class="button danger quiet" data-action="delete-item" data-kind="profile" data-id="${escape(profile.id)}">${icon('trash')}<span>删除配置</span></button>`}
         </div></div>
+        <div class="profile-source-summary">
+          <div><strong>订阅来源</strong><p>${escape(profileSourcesLabel(profile, state.sources))}</p></div>
+          ${action('选择订阅来源', 'list-checks', 'edit-profile-sources', profile.id)}
+        </div>
         ${history(profile)}
         ${preview ? groupPreview(preview, profile.target === 'mihomo' && Boolean(state.routing.groupFilterFields?.length)) : emptyState('file-code', '暂无草稿预览', '')}
         ${rulePreview(preview?.rules)}

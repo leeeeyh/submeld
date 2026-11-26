@@ -238,6 +238,11 @@ export function createRoutes({
         new URL(request.url, 'http://submeld.local').searchParams.get('draft') === 'true';
       return json(response, await profiles.preview(id, { draft }));
     }
+    if (method === 'PUT' && action === 'sources' && kind === 'profile') {
+      const { sources } = await jsonBody(request);
+      const { id: profileId } = profiles.editSources(id, sources);
+      return json(response, { id: profileId });
+    }
     if (method === 'POST' && action === 'group-filter' && kind === 'profile') {
       const { id: profileId } = await profiles.editGroupFilter(id, await jsonBody(request, 16_384));
       return json(response, { id: profileId });

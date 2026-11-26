@@ -188,12 +188,37 @@ function sourceForm(data, state) {
     </details>${pipelineFields(data, state)}${moduleChoices(data, state)}`;
 }
 
+export function profileSourceFields(selectedSources, sources) {
+  const all = selectedSources == null;
+  const chosen = new Set(selectedSources);
+  const missing = chosen.size - sources.filter(({ id }) => chosen.has(id)).length;
+  return `<div class="fields">
+    <label>订阅来源<select name="sourceScope">${options(
+      [
+        ['all', '全部启用的订阅'],
+        ['selected', '指定订阅'],
+      ],
+      all ? 'all' : 'selected',
+    )}</select>
+      <small>选「全部」会自动包含以后启用的订阅，选「指定」只使用勾选且已启用的订阅。</small>
+    </label>
+    <div class="choice-list" data-if="sources"${all ? ' hidden' : ''}>
+      ${sources.map(({ id, name, enabled }) => `<label class="check"><input type="checkbox" name="sources" value="${escape(id)}"${checked(chosen.has(id))}> ${escape(name)}${enabled ? '' : '（已停用）'}</label>`).join('') || '<p>请先在订阅页添加来源。</p>'}
+    </div>
+    ${missing ? `<p class="field-note">${missing} 个原选来源已移除，保存时会清除。</p>` : ''}
+  </div>`;
+}
+
+export function selectedProfileSources(values) {
+  return values.get('sourceScope') === 'all' ? null : values.getAll('sources');
+}
+
 function profileForm(data, state, id) {
   const isDefault = id === 'default';
   const target = isDefault ? 'mihomo' : data.target || 'mihomo';
-  const all = data.sources == null;
   const fixedRegions = data.preset === FIXED_REGION_PRESET;
   return `<label>配置名称<input name="name" value="${escape(data.name)}" maxlength="100" required></label>
+    ${profileSourceFields(data.sources, state.sources)}
     ${
       isDefault
         ? `<input type="hidden" name="target" value="mihomo">`
@@ -216,10 +241,7 @@ function profileForm(data, state, id) {
       ${routingFields(data, state)}
       ${tagGroupFields(data.routing?.tagGroup, fixedRegions)}
     </div>
-    <label class="check"><input type="checkbox" name="all"${checked(all)}> 包含所有启用的订阅</label>
-    <div class="choice-list" data-if="sources"${all ? ' hidden' : ''}>
-      ${state.sources.length ? state.sources.map((source) => `<label class="check"><input type="checkbox" name="sources" value="${escape(source.id)}"${checked(data.sources?.includes(source.id))}> ${escape(source.name)}</label>`).join('') : '<p>添加订阅后可在这里选择来源。</p>'}
-    </div>${isDefault ? '' : encryptionField(data)}${pipelineFields(data, state)}${moduleChoices(data, state)}`;
+    ${isDefault ? '' : encryptionField(data)}${pipelineFields(data, state)}${moduleChoices(data, state)}`;
 }
 
 function fileForm(data, state) {
@@ -402,7 +424,8 @@ export function serializeEditor(form) {
   }
   if (form.dataset.kind === 'profile') {
     payload.target ??= 'mihomo';
-    payload.sources = values.has('all') ? null : values.getAll('sources');
+    payload.sources = selectedProfileSources(values);
+    delete payload.sourceScope;
     const fixedRegions = payload.preset === FIXED_REGION_PRESET;
     payload.regions = fixedRegions || values.has('regions');
     const services = {};
@@ -491,7 +514,6 @@ export function changeEditor(event, state) {
       option.hidden = input.value === FIXED_REGION_PRESET;
     }
   }
-  if (input.name === 'all') form.querySelector('[data-if="sources"]').hidden = input.checked;
   if (input.name === 'limitRegions')
     form.querySelector('[data-if="region-options"]').hidden = !input.checked;
   if (input.name === 'target')
