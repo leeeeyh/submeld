@@ -139,7 +139,13 @@ async function inspectHost(host, resolver, deadline, metadata) {
   let status = 'unresolved';
   if (ipv4.length || ipv6.length) status = fakeIps.length || issues.length ? 'partial' : 'resolved';
   else if (fakeIps.length) status = 'fake-ip';
-  return { status, ipv4: ipv4.map(metadata), ipv6: ipv6.map(metadata), fakeIps, issues };
+  return {
+    status,
+    ipv4: await Promise.all(ipv4.map(metadata)),
+    ipv6: await Promise.all(ipv6.map(metadata)),
+    fakeIps,
+    issues,
+  };
 }
 
 export async function inspectNodeAddresses(nodes, { resolver, metadata, databases }) {

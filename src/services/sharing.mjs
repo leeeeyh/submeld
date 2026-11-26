@@ -85,8 +85,7 @@ export function sharingService({ store, profiles, files, now = Date.now }) {
 
   function hasResource({ kind, resource }) {
     try {
-      store.get(kind, resource);
-      return true;
+      return store.exists(kind, resource);
     } catch (error) {
       if (error instanceof AppError && error.status === 404) return false;
       throw error;
@@ -185,7 +184,9 @@ export function sharingService({ store, profiles, files, now = Date.now }) {
     usable(share);
     const { config } = share;
     const service = services[config.kind];
-    const row = service.get(config.resource);
+    const row = service.forDownload
+      ? service.forDownload(config.resource)
+      : service.get(config.resource);
     let output;
     const shareTarget =
       config.platform === 'qx'
@@ -196,7 +197,9 @@ export function sharingService({ store, profiles, files, now = Date.now }) {
             : 'mihomo'
           : null;
     const target = legacyTarget || shareTarget;
-    if (target && config.kind === 'profile') {
+    const published = row.snapshot?.versions?.find(({ id }) => id === row.snapshot.active);
+    const publishedTarget = published?.config?.target ?? row.config.target;
+    if (target && config.kind === 'profile' && target !== publishedTarget) {
       if (!service.renderTarget) throw new AppError('此分享的客户端格式暂未启用', 422);
       output = await service.renderTarget(row, target);
     } else if (config.ageRecipients && service.renderPlaintext) {

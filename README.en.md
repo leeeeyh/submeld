@@ -115,6 +115,10 @@ Every refresh still fetches and checks the full source. Only nodes confirmed to 
 
 Playback confirmations are recorded by users after actual playback. Filters check their age and whether the exit has changed. Time zones show the location's current UTC offset, including daylight saving time. Detection dependencies and limitations are documented in [compatibility and detection](docs/compatibility.md).
 
+### Resource limits
+
+Set `SUBMELD_PROBE_CONCURRENCY=1` on memory-constrained servers. The default is 2, with a range of 1–8; exit, streaming, and IPPure probes share this limit. MMDB files are read on demand with a 4 MiB page cache per database. Subscription downloads read the current publication without parsing rollback history.
+
 ## Deployment
 
 Run locally with the quick-start commands, or use Compose on a Linux server:

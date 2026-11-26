@@ -24,6 +24,7 @@ const server = createApp({
   compatibilityToken: env.SUBMELD_COMPAT_TOKEN,
   mihomoBinary: env.SUBMELD_MIHOMO_BIN,
   mihomoDataDirectory: env.SUBMELD_MIHOMO_DATA,
+  probeConcurrency: Number(env.SUBMELD_PROBE_CONCURRENCY ?? 2),
   advancedOptions: {
     ipPureBatchAuthorized: env.SUBMELD_IPPURE_BATCH_AUTHORIZED === 'true',
     httpMetaUrl: env.SUBMELD_HTTP_META_URL,

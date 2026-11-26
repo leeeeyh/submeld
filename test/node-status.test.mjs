@@ -21,7 +21,7 @@ function driver(t, dependencies = {}) {
   const store = openStore(':memory:');
   const { annotate, ...options } = dependencies;
   const attributes = annotate ? nodeAttributesService({ store, now: options.now }) : undefined;
-  const service = nodeStatusService({ store, attributes, ...options });
+  const service = nodeStatusService({ store, attributes, concurrency: 4, ...options });
   t.after(() => {
     service.stop();
     store.close();
@@ -956,4 +956,24 @@ test('unified update uses only successful exits from this run and preserves skip
     (await updated(service)).rows.find(({ id }) => id === ids[0]).downstreamSkipped,
     undefined,
   );
+});
+
+test('a configured single worker bounds a full source refresh', async (t) => {
+  let active = 0,
+    peak = 0;
+  const { service, source } = driver(t, {
+    concurrency: 1,
+    async probe() {
+      active++;
+      peak = Math.max(peak, active);
+      await setTimeout(5);
+      active--;
+      return { ip: '203.0.113.2', latencyMs: 10 };
+    },
+  });
+  const record = source('Constrained', [node(1), node(2), node(3)]);
+  const result = await service.checkSource(record.id);
+  assert.equal(result.total, 3);
+  assert.equal(result.failed, 0);
+  assert.equal(peak, 1);
 });

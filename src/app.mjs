@@ -42,6 +42,7 @@ export function createApp(options = {}) {
     exitProbe = createExitProbe(mihomoBinary),
     mediaProbe = createMediaProbe(mihomoBinary),
     mihomoDataDirectory,
+    probeConcurrency = 2,
     validateClash = createProfileValidator({
       binary: mihomoBinary,
       dataDirectory: mihomoDataDirectory,
@@ -55,7 +56,12 @@ export function createApp(options = {}) {
   const adminUrl = adminBase ? new URL(adminBase) : publicUrl;
   const adminOrigin = adminUrl?.origin ?? '';
   const store = openStore(dataPath);
-  const probes = probeRouting({ store, homeProxy, homeOnline: upstream.homeOnline });
+  const probes = probeRouting({
+    store,
+    homeProxy,
+    homeOnline: upstream.homeOnline,
+    concurrency: probeConcurrency,
+  });
   const auth = sessions(password, adminUrl?.protocol === 'https:');
   const compatibility = compatibilityService(compatibilityUrl, { token: compatibilityToken });
   const advanced = advancedService({
@@ -69,6 +75,7 @@ export function createApp(options = {}) {
   const nodeStatus = nodeStatusService({
     store,
     attributes: nodeAttributes,
+    concurrency: probeConcurrency,
     probe: probes.wrap(exitProbe),
     mediaProbe: probes.wrap(mediaProbe),
     locate: advanced.lookupExitLocation,
@@ -189,6 +196,7 @@ export function createApp(options = {}) {
   server.on('close', () => {
     jobs.stop();
     nodeStatus.stop();
+    void advanced.close();
     store.close();
   });
   return server;

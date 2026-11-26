@@ -118,3 +118,44 @@ test('IPPure standalone and serialized batch preserve source routing and tunnel-
   });
   assert.equal(calls.length, 2);
 });
+
+test('the shared probe limit covers different providers and cancellation releases queued work', async (t) => {
+  const store = openStore(':memory:');
+  t.after(() => store.close());
+  const routing = probeRouting({ store, concurrency: 1 });
+  let active = 0,
+    peak = 0,
+    started = 0;
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const first = routing.wrap(async () => {
+    started++;
+    active++;
+    peak = Math.max(peak, active);
+    await gate;
+    active--;
+    return 'first';
+  });
+  const second = routing.wrap(async () => {
+    started++;
+    active++;
+    peak = Math.max(peak, active);
+    active--;
+    return 'second';
+  });
+  const running = first({});
+  const abort = new AbortController();
+  const cancelled = second({}, { signal: abort.signal });
+  const waiting = second({});
+  await setTimeout(5);
+  assert.equal(started, 1);
+  abort.abort();
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  release();
+  assert.deepEqual(await Promise.all([running, waiting]), ['first', 'second']);
+  assert.equal(peak, 1);
+  assert.equal(started, 2);
+  assert.throws(() => probeRouting({ store, concurrency: 0 }), { status: 400 });
+});

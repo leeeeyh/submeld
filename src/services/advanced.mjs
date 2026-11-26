@@ -1,7 +1,6 @@
-import { readFile, stat } from 'node:fs/promises';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
-import { Reader } from 'mmdb-lib';
+import { fileDatabase } from './mmdb-file.mjs';
 import { SocksProxyAgent } from 'socks-proxy-agent';
 import { AppError } from '../domain/errors.mjs';
 import { yamlText } from '../domain/clash-profile.mjs';
@@ -20,7 +19,6 @@ import { createIppureProbe, ippureService } from './ippure.mjs';
 
 const PROBE_LIMIT = 12;
 const PROBE_TIMEOUT = 8_000;
-const MMDB_LIMIT = 128 * 1024 * 1024;
 const NOTIFIABLE_KINDS = new Set(['source', 'file', 'sync', 'publish', 'profile']);
 const regionNames = new Intl.DisplayNames(['zh-CN'], { type: 'region', fallback: 'none' });
 
@@ -39,28 +37,6 @@ function serviceUrl(value, name, { https = false } = {}) {
   return url;
 }
 
-function database(file, label, maxSize = MMDB_LIMIT) {
-  let cache;
-  return async function load() {
-    if (!file) return null;
-    try {
-      const { size, mtimeMs, ino } = await stat(file);
-      if (!size || size > maxSize) throw new Error('Unexpected database size');
-      const key = `${size}/${mtimeMs}/${ino}`;
-      if (cache?.key !== key) {
-        const entry = { key, reader: readFile(file).then((data) => new Reader(data)) };
-        cache = entry;
-        void entry.reader.catch(() => {
-          if (cache === entry) cache = undefined;
-        });
-      }
-      return await cache.reader;
-    } catch {
-      throw new AppError(`无法读取 ${label} MMDB 数据库`, 503);
-    }
-  };
-}
-
 function recordName(record) {
   return record?.names?.['zh-CN'] || record?.names?.en || null;
 }
@@ -75,10 +51,13 @@ function countryName(country) {
   return code ? (country.names?.['zh-CN'] ?? regionNames.of(code) ?? country.names?.en) : null;
 }
 
-function addressMetadata(ip, countryDb, asnDb) {
-  const country = countryDb?.get(ip)?.country;
+async function addressMetadata(ip, countryDb, asnDb) {
+  const [record, asn] = await Promise.all([
+    optionalRecord(countryDb, ip),
+    optionalRecord(asnDb, ip),
+  ]);
+  const country = record?.country;
   const name = countryName(country);
-  const asn = asnDb?.get(ip);
   return {
     ip,
     country: name ? { code: country.iso_code, name } : null,
@@ -88,10 +67,10 @@ function addressMetadata(ip, countryDb, asnDb) {
   };
 }
 
-function optionalRecord(reader, ip) {
+async function optionalRecord(reader, ip) {
   if (!reader || (reader.metadata.ipVersion === 4 && isIP(ip) === 6)) return null;
   try {
-    return reader.get(ip);
+    return await reader.get(ip);
   } catch {
     return null;
   }
@@ -195,9 +174,9 @@ export function advancedService({
     https: true,
   });
   const webhook = serviceUrl(webhookUrl, 'Webhook', { https: true });
-  const countryFor = database(countryDbPath, 'Country');
-  const asnFor = database(asnDbPath, 'ASN');
-  const cityFor = database(cityDbPath, 'City', 256 * 1024 * 1024);
+  const countryFor = fileDatabase(countryDbPath, 'Country');
+  const asnFor = fileDatabase(asnDbPath, 'ASN');
+  const cityFor = fileDatabase(cityDbPath, 'City', 256 * 1024 * 1024);
   const notifications = new Map();
   const ipPure = ippureService({
     store,
@@ -373,10 +352,15 @@ export function advancedService({
       [cityFor, countryFor, asnFor].map((load) => load().catch(() => null)),
     );
     const type = cityDb?.metadata?.databaseType ?? '';
-    return describeExitLocation(
+    const [city, country, asn] = await Promise.all([
       optionalRecord(cityDb, ip),
-      optionalRecord(countryDb, ip)?.country,
+      optionalRecord(countryDb, ip),
       optionalRecord(asnDb, ip),
+    ]);
+    return describeExitLocation(
+      city,
+      country?.country,
+      asn,
       /db.?ip/i.test(type) ? 'db-ip' : 'mmdb',
     );
   }
@@ -471,6 +455,7 @@ export function advancedService({
     testNodes,
     lookupIp,
     lookupExitLocation,
+    close: () => Promise.allSettled([cityFor.close(), countryFor.close(), asnFor.close()]),
     lookupNodeAddresses,
     listIppureNodes: ipPure.list,
     checkIppureExit: ipPure.check,

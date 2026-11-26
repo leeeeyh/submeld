@@ -457,7 +457,7 @@ export function profileService({
     const active = activeVersion(profile.snapshot);
     if (active) return active;
     if (pending) await pending.catch(() => {});
-    const version = activeVersion(store.get('profile', profile.id).snapshot);
+    const version = activeVersion(store.profileForDownload(profile.id).snapshot);
     if (version) return version;
     throw new AppError('此配置暂未发布，请先刷新订阅或在导出页发布', 409);
   }
@@ -547,8 +547,10 @@ export function profileService({
       };
     },
     async match(id, domain) {
-      const version = await released(store.get('profile', id));
-      if (!version.rules?.length) throw new AppError('此配置没有可检查的 Mihomo 分流规则');
+      let version = await released(store.get('profile', id));
+      if (!Object.hasOwn(version, 'rules'))
+        version = activeVersion(store.get('profile', id).snapshot);
+      if (!version?.rules?.length) throw new AppError('此配置没有可检查的 Mihomo 分流规则');
       return explainDomain(version.rules, domain);
     },
     async renderPlaintext(profile) {
@@ -596,7 +598,8 @@ export function profileService({
       const profile = store.get('profile', id);
       return store.edit('profile', profile, { ...profile.config, token: newToken() });
     },
-    byToken: (token) => store.list('profile').find(({ config }) => config.token === token),
+    forDownload: (id) => store.profileForDownload(id),
+    byToken: (token) => store.profileByToken(token),
     get: (id) => store.get('profile', id),
     validate,
   };

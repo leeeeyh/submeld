@@ -149,6 +149,7 @@ SUBMELD_SSH_TARGET=user@your-vps
 | --------------------------------- | ------------------------------------------------- |
 | `SUBMELD_MIHOMO_BIN`              | Mihomo 可执行文件，用于完整配置校验和独立节点检测 |
 | `SUBMELD_MIHOMO_DATA`             | 发布校验所用的 GeoSite、GeoIP 和规则缓存目录      |
+| `SUBMELD_PROBE_CONCURRENCY`       | 节点检测并发，默认 2，范围 1–8；小内存机器建议 1  |
 | `SUBMELD_MMDB_COUNTRY_PATH`       | 国家 MMDB                                         |
 | `SUBMELD_MMDB_CITY_PATH`          | 城市 MMDB，可提供省州、城市、时区和估算坐标       |
 | `SUBMELD_MMDB_ASN_PATH`           | ASN MMDB                                          |
@@ -186,3 +187,7 @@ SUBMELD_SSH_TARGET=user@your-vps
 恢复前可以预览内容和冲突，覆盖数据时使用界面的确认流程。环境凭据、MMDB、外部程序与外部服务配置按部署环境分别迁移。
 
 版本更新前可导出完整备份。共享文件系统中读取 SQLite 时，需要同时考虑其 WAL 状态，界面备份会通过应用读取一致的数据。
+
+### 小内存服务器
+
+设置 `SUBMELD_PROBE_CONCURRENCY=1` 可降低出口、流媒体和 IPPure 检测叠加时的进程峰值。城市、国家和 ASN MMDB 均按需读取，每份数据库最多保留 4 MiB 页缓存，不把整个文件常驻在 Node.js 内存中。文件替换后会重新打开，并在旧查询完成后关闭原句柄。下载入口使用与发布事务同步的当前产物索引，回滚历史保留在管理快照中。

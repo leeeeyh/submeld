@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { AppError } from '../domain/errors.mjs';
+import { profileDownloads } from './profile-downloads.mjs';
 
 export function newToken() {
   return randomBytes(32).toString('base64url');
@@ -30,6 +31,8 @@ export function openStore(path) {
     );
   `);
 
+  const downloads = profileDownloads(db);
+  const exists = db.prepare('SELECT 1 FROM items WHERE kind = ? AND id = ?');
   const all = db.prepare('SELECT * FROM items WHERE kind = ? ORDER BY created_at, id');
   const one = db.prepare('SELECT * FROM items WHERE kind = ? AND id = ?');
   const insert = db.prepare(
@@ -163,6 +166,13 @@ export function openStore(path) {
   return {
     list,
     get,
+    exists: (kind, id) => Boolean(exists.get(kind, id)),
+    profileByToken: (token) => read(downloads.byToken.get(token)),
+    profileForDownload(id) {
+      const value = read(downloads.byId.get(id));
+      if (!value) throw new AppError('找不到这条记录', 404);
+      return value;
+    },
     create,
     restoreRecord,
     clearKinds: (kinds) => kinds.forEach((kind) => clearKind.run(kind)),

@@ -101,6 +101,8 @@ npm start
 
 IPPure 单节点查询与自动批量更新分开配置。批量默认关闭，需取得 IPPure 明确授权并设置 `SUBMELD_IPPURE_BATCH_AUTHORIZED=true`，队列逐个请求并遵守服务端限流。单节点查询可用不代表「更新全部」已包含 IPPure。
 
+小内存服务器可设置 `SUBMELD_PROBE_CONCURRENCY=1`（默认 2，范围 1–8），限制出口、流媒体和 IPPure 共用的检测并发。MMDB 按需读取，每份库的页缓存上限为 4 MiB；订阅下载只读取当前发布产物。
+
 IP、地理位置、纯净度与播放检测的依赖和边界见[兼容与检测说明](docs/compatibility.md)。
 
 ## 部署

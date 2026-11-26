@@ -74,7 +74,9 @@ export function fileService({ store, upstream, profiles, compatibility }) {
       throw new AppError('此文件需要先刷新远程来源', 409);
     let text;
     if (config.kind === 'mihomo') {
-      const base = await profiles.renderPlaintext(profiles.get(config.profileId));
+      const base = await profiles.renderPlaintext(
+        profiles.forDownload?.(config.profileId) ?? profiles.get(config.profileId),
+      );
       if (base.type !== 'text/yaml' || base.filename !== 'clash.yaml')
         throw new AppError('文件需要关联完整的 Clash 配置');
       const inherited = parseTemplate(base.text);

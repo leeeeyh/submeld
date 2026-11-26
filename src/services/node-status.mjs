@@ -10,8 +10,6 @@ import { connectivityKey } from '../domain/source-export.mjs';
 import { isProbeSupported } from './exit-probe.mjs';
 import { MEDIA_PROBE_STATUSES } from './node-attributes.mjs';
 
-const CONCURRENCY = 4;
-const MEDIA_CONCURRENCY = 2;
 const NODE_TIMEOUT_MS = 30_000;
 const RESULT_LIFETIME_MS = 24 * 60 * 60 * 1000;
 const QUALITY_LIFETIME_MS = 15 * 60 * 1000;
@@ -134,8 +132,12 @@ export function nodeStatusService({
   checkQualityBatch,
   attributes,
   mediaProbe,
+  concurrency = 2,
   now = Date.now,
 }) {
+  if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 8)
+    throw new AppError('节点检测并发必须是 1 到 8 的整数');
+  const mediaConcurrency = Math.min(2, concurrency);
   const secret = randomBytes(32);
   const results = new Map();
   const mediaStates = new Map();
@@ -507,7 +509,7 @@ export function nodeStatusService({
     for (const id of job.ids) setResult(id, 'queued');
     active = job;
     latest = job.info;
-    job.done = work(job, supported, runNode, CONCURRENCY)
+    job.done = work(job, supported, runNode, concurrency)
       .then(() => {
         if (!job.controller.signal.aborted) finish(job, 'completed');
       })
@@ -616,7 +618,7 @@ export function nodeStatusService({
     for (const id of job.ids) mediaStates.set(id, 'queued');
     mediaActive = job;
     mediaLatest = job.info;
-    void work(job, rows, runMedia, MEDIA_CONCURRENCY)
+    void work(job, rows, runMedia, mediaConcurrency)
       .then(() => {
         if (!job.controller.signal.aborted) finish(job, 'completed');
       })
@@ -686,12 +688,12 @@ export function nodeStatusService({
           downstreamSkipped.delete(id);
           setResult(id, 'queued');
         }
-        await work(phase, rows, runNode, CONCURRENCY);
+        await work(phase, rows, runNode, concurrency);
         eligible = rows.filter(({ info: row }) => phase.successful.has(row.id));
       } else if (name === 'media') {
         phase.info.services = MEDIA_CHECK_SERVICES;
         for (const { info: row } of eligible) mediaStates.set(row.id, 'queued');
-        await work(phase, eligible, runMedia, MEDIA_CONCURRENCY);
+        await work(phase, eligible, runMedia, mediaConcurrency);
       } else {
         await updateQuality(phase, eligible);
       }
