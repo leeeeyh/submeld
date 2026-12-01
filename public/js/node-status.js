@@ -35,7 +35,8 @@ const JOB_STATES = {
   skipped: '已跳过',
   failed: '失败',
 };
-const STAGE_NAMES = { exit: '出口 IP', media: '流媒体 TLS', quality: 'IPPure' };
+const STAGE_NAMES = { exit: '出口 IP', media: 'AI HTTP / 流媒体 TLS', quality: 'IPPure' };
+const AI_SERVICES = { openai: 'OpenAI API', claude: 'Claude API', gemini: 'Gemini API' };
 const NODE_COLUMNS = [
   ['source', '订阅名'],
   ['name', '节点名'],
@@ -48,22 +49,31 @@ const NODE_COLUMNS = [
   ['multiplier', '倍率'],
   ['residential', '住宅 IP'],
   ['origin', '原生 / 广播'],
+  ...Object.entries(AI_SERVICES),
   ...Object.entries(NODE_MEDIA_SERVICES),
   ['latency', '延迟'],
-  ['stability', '稳定性'],
+  ['stability', '近期成功率'],
   ['asn', 'ASN'],
   ['organization', '网络组织'],
   ['tags', '手动标签'],
   ['endpoint', '入口'],
-  ['checked', '出口检测时间'],
+  ['checked', '上次出口检测'],
   ['quality-ip', 'IPPure 出口 IP'],
   ['quality-checked', 'IPPure 查询时间'],
 ];
+
+const OVERVIEW = ['name', 'source', 'connectivity', 'location', 'latency', 'stability', 'checked'];
+const EXTRA_COLUMNS = NODE_COLUMNS.filter(([key]) => !OVERVIEW.includes(key));
+const COLUMN_LABELS = Object.fromEntries(NODE_COLUMNS);
 
 export function nodeStatusPage() {
   return `${heading('节点状态', '查看已缓存节点的入口、实际出口、流媒体记录和标签。')}
     <section class="panel" id="node-status-page">
       <div class="node-status-controls">
+        <div class="node-view-switch" role="group" aria-label="节点视图">
+          <button type="button" data-view="overview" aria-pressed="true">节点列表</button>
+          <button type="button" data-view="ai" aria-pressed="false">AI 选线</button>
+        </div>
         <div class="node-status-filters">
           <label>订阅<select name="source" aria-label="订阅"><option value="all">全部订阅</option></select></label>
           <label>协议<select name="protocol" aria-label="协议"><option value="all">全部协议</option></select></label>
@@ -73,6 +83,8 @@ export function nodeStatusPage() {
               .join('')}
           </select></label>
           <label>搜索<input type="search" name="search" placeholder="节点名、IP、地区、时区或标签"></label>
+        </div>
+        <details class="node-extra-filters"><summary>更多筛选</summary><div class="node-status-filters">
           <label>手动标签<select name="tag"><option value="all">全部标签</option></select></label>
           <label>最高倍率<input type="number" name="multiplier" step="any" min="0" placeholder="不限，例如 1"></label>
           <label>已确认播放<select name="playback"><option value="all">不限</option><option value="any">至少一项已确认</option>
@@ -82,8 +94,11 @@ export function nodeStatusPage() {
           </select></label>
           <label>出口国家 / 地区<select name="country"><option value="all">全部国家 / 地区</option></select></label>
         </div>
+        </details>
         <div class="actions">
           <button type="button" class="button primary" data-node-action="start" disabled>${icon('arrows-clockwise')}<span>更新全部</span></button>
+          <button type="button" class="button" data-node-action="filtered" hidden></button>
+          <button type="button" class="button" data-node-action="all" hidden></button>
           <button type="button" class="button" data-node-action="cancel" hidden>${icon('stop')} 停止更新</button>
           <button type="button" class="button" data-node-action="edit-selected" aria-haspopup="dialog" disabled><span>编辑选中标签</span></button>
         </div>
@@ -92,6 +107,14 @@ export function nodeStatusPage() {
         <p class="form-error" data-node-error role="alert" hidden></p>
       </div>
       <div data-node-job></div>
+      <section class="node-ai-panel" data-node-ai hidden>
+        <label>AI 服务<select name="ai-service">${Object.entries(AI_SERVICES)
+          .map(([id, label]) => `<option value="${id}">${label}</option>`)
+          .join('')}</select></label>
+        <p data-ai-summary></p>
+        <small>依据最近 24 小时的 API 响应排序。少于 3 次的结果标记为观察中。主备偏好在配置重新发布后生效。 <a href="#profiles">导出配置</a></small>
+      </section>
+      <details class="node-column-picker"><summary>比较更多列</summary><div>${EXTRA_COLUMNS.map(([key, label]) => `<label><input type="checkbox" data-column="${key}"> ${label}</label>`).join('')}</div></details>
       <p class="sr-only" data-node-quality-announcement role="status"></p>
       <p class="sr-only" data-node-tags-announcement role="status"></p>
       <div data-node-results><div class="node-status-loading" role="status">正在读取已缓存的节点…</div></div>
@@ -203,7 +226,22 @@ function scoreMarkup(result) {
   return result.ip?.includes(':') ? 'IPv6 暂无评分' : '暂无评分';
 }
 
-function rowMarkup(row, selected, quality, offset) {
+function aiMarkup(row, service, controls, busy) {
+  const probe = row.attributes?.media?.[service]?.probe;
+  if (!probe) return '未检测';
+  const labels = {
+    reachable: 'HTTP 可达',
+    restricted: '访问受限',
+    failed: '连接失败',
+    unknown: '待确认',
+  };
+  return `<span title="${escape(probe.detail || '')}">${escape(labels[probe.status] || '待确认')}${probe.stale ? '（过期）' : ''}</span>
+    <small>${escape(probe.samples || 0)} 次 · ${escape(probe.successRate ?? '—')}%</small>
+    <small>${timeMarkup(probe.checkedAt)}</small>
+    ${controls ? `<small>${['primary', 'backup', 'auto'].map((role, index) => `<button class="node-tag" type="button"${busy ? ' disabled' : ''} data-node-action="ai-preference" data-node-id="${escape(row.id)}" data-service="${service}" data-role="${role}" aria-label="${escape(row.name)} ${service} ${['设为主用', '设为备用', '自动排序'][index]}">${['主用', '备用', '自动'][index]}${row.attributes?.tags?.includes(`${service}-${role}`) ? ' ✓' : ''}</button>`).join(' ')}</small>` : ''}`;
+}
+
+function rowMarkup(row, selected, quality, offset, columns, expanded, aiService) {
   const state = ROW_STATES[row.status] || ROW_STATES.unchecked;
   const result = qualityResult(row, quality.entries);
   const differentExit =
@@ -213,8 +251,8 @@ function rowMarkup(row, selected, quality, offset) {
   const multiplier = row.attributes?.multiplier;
   const values = {
     source: `${escape(row.sourceName || '—')}${row.probeRoute === 'home' ? '<small>家宽检测</small>' : ''}`,
-    name: `<label class="node-status-name"><input type="checkbox" value="${escape(row.id)}" data-node-row
-      aria-label="选择 ${escape(row.name)}"${selected.has(row.id) ? ' checked' : ''}><strong>${escape(row.name)}</strong></label>`,
+    name: `<div class="node-status-name"><input type="checkbox" value="${escape(row.id)}" data-node-row
+      aria-label="选择 ${escape(row.name)}"${selected.has(row.id) ? ' checked' : ''}><button type="button" class="node-expand" data-node-action="detail" data-node-id="${escape(row.id)}" aria-expanded="${expanded}" aria-label="${expanded ? '收起' : '展开'} ${escape(row.name)} 的详情">${icon(expanded ? 'caret-down' : 'caret-right')}${escape(row.name)}</button></div>`,
     connectivity: `${status(...state)}${row.error ? `<small>${escape(row.error)}</small>` : ''}
       ${row.downstreamSkipped ? '<small>后续检测已跳过</small>' : ''}`,
     ip: `<code>${escape(row.exitIp || '—')}</code>`,
@@ -230,6 +268,12 @@ function rowMarkup(row, selected, quality, offset) {
     residential: residential === true ? '是' : residential === false ? '否' : result ? '未知' : '—',
     origin:
       broadcast === true ? '广播 IP' : broadcast === false ? '原生 IP' : result ? '未知' : '—',
+    ...Object.fromEntries(
+      Object.keys(AI_SERVICES).map((service) => [
+        service,
+        aiMarkup(row, service, aiService === service, quality.updateBusy || quality.pending),
+      ]),
+    ),
     netflix: streamingMarkup(row, 'netflix'),
     disney: streamingMarkup(row, 'disney'),
     latency: Number.isFinite(row.latencyMs)
@@ -244,26 +288,43 @@ function rowMarkup(row, selected, quality, offset) {
     'quality-ip': `<code>${escape(result?.ip || '—')}</code>${differentExit ? '<small class="node-ippure-warning">与 IP 列不同</small>' : ''}`,
     'quality-checked': timeMarkup(result?.checkedAt),
   };
-  return `<tr>${NODE_COLUMNS.map(([key]) => `<td data-field="${key}">${values[key]}</td>`).join('')}</tr>`;
+  const cells = columns.map((key) => `<td data-field="${key}">${values[key]}</td>`).join('');
+  if (!expanded) return `<tr>${cells}</tr>`;
+  const details = NODE_COLUMNS.filter(([key]) => !columns.includes(key));
+  return `<tr>${cells}</tr><tr><td colspan="${columns.length}"><dl class="node-detail-grid">${details
+    .map(([key, label]) => `<div><dt>${label}</dt><dd>${values[key]}</dd></div>`)
+    .join('')}</dl></td></tr>`;
 }
 
 function tableMarkup(
   rows,
-  { selected, page, pageCount, total, filteredCount, hasDbIp, quality, offsetFor },
+  {
+    selected,
+    page,
+    pageCount,
+    total,
+    filteredCount,
+    hasDbIp,
+    quality,
+    offsetFor,
+    columns,
+    expanded,
+    aiService,
+  },
 ) {
   return `<div class="node-status-results-summary">
     <label><input type="checkbox" data-node-select-all>全选本页</label>
     <span>显示 ${escape(filteredCount)} / ${escape(total)} 个节点</span>
     ${selected.size ? `<span>已选择 ${selected.size} 个节点</span>` : ''}
     ${hasDbIp ? '<a class="node-status-credit" href="https://db-ip.com" target="_blank" rel="noopener noreferrer">IP 地理信息（DB-IP）</a>' : ''}
-    <span class="node-status-scroll-hint">${icon('arrows-left-right')} 横向滚动查看全部列</span>
+
   </div>
   <div class="table-wrap node-status-table-wrap" tabindex="0" role="region" aria-label="节点检测结果">
     <table class="node-status-table" aria-label="节点状态">
       <thead><tr>
-        ${NODE_COLUMNS.map(([key, label]) => `<th scope="col" data-field="${key}">${label}</th>`).join('')}
+        ${columns.map((key) => `<th scope="col" data-field="${key}">${COLUMN_LABELS[key]}</th>`).join('')}
       </tr></thead>
-      <tbody>${rows.map((row) => rowMarkup(row, selected, quality, offsetFor(row.timezone))).join('')}</tbody>
+      <tbody>${rows.map((row) => rowMarkup(row, selected, quality, offsetFor(row.timezone), columns, expanded === row.id, aiService)).join('')}</tbody>
     </table>
   </div>
   ${
@@ -322,7 +383,14 @@ function focusControl(container, control) {
   const action = `[data-node-action="${CSS.escape(nodeAction)}"]`;
   const row = nodeId ? `[data-node-id="${CSS.escape(nodeId)}"]` : '';
   const stream = service ? `[data-service="${CSS.escape(service)}"]` : '';
-  container.querySelector(action + row + stream)?.focus({ preventScroll: true });
+  container
+    .querySelector(
+      action +
+        row +
+        stream +
+        (control.dataset.role ? `[data-role="${CSS.escape(control.dataset.role)}"]` : ''),
+    )
+    ?.focus({ preventScroll: true });
 }
 
 export function mountNodeStatus(container) {
@@ -358,6 +426,16 @@ export function mountNodeStatus(container) {
   let data;
   let page = 0;
   let visible = [];
+  let filtered = [];
+  let hasFilters = false;
+  let expanded = null;
+  let aiMode = false;
+  const extra = new Set();
+  const aiPanel = container.querySelector('[data-node-ai]');
+  const serviceSelect = aiPanel.querySelector('select');
+  const picker = container.querySelector('.node-column-picker');
+  const allButton = container.querySelector('[data-node-action="all"]');
+  const filteredButton = container.querySelector('[data-node-action="filtered"]');
   let timer;
   let requestVersion = 0;
   let qualityPending = null;
@@ -389,7 +467,12 @@ export function mountNodeStatus(container) {
     }
     const words = search.value.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
     const maxMultiplier = multiplier.valueAsNumber;
-    const filtered = data.rows.filter(
+    hasFilters = Boolean(
+      words.length ||
+        Number.isFinite(maxMultiplier) ||
+        [protocol, stateFilter, tag, playback, country].some((input) => input.value !== 'all'),
+    );
+    filtered = data.rows.filter(
       (row) =>
         (protocol.value === 'all' || row.type === protocol.value) &&
         (stateFilter.value === 'all' || row.status === stateFilter.value) &&
@@ -414,6 +497,11 @@ export function mountNodeStatus(container) {
     results.innerHTML = filtered.length
       ? tableMarkup(visible, {
           selected,
+          expanded,
+          columns: aiMode
+            ? ['name', 'source', 'location', serviceSelect.value, 'latency']
+            : [...OVERVIEW, ...extra],
+          aiService: aiMode ? serviceSelect.value : null,
           page,
           pageCount,
           total: data.rows.length,
@@ -423,7 +511,7 @@ export function mountNodeStatus(container) {
           quality: {
             available: data.ipPureAvailable,
             pending: qualityPending,
-            updateBusy: pending || updateRunning(),
+            updateBusy: pending || anyJobRunning(),
             entries: qualityEntries,
           },
         })
@@ -450,14 +538,25 @@ export function mountNodeStatus(container) {
   }
 
   function renderJob() {
-    const count = selected.size
-      ? selectedSupported().length
-      : data?.rows.filter(({ supported }) => supported).length;
+    const allCount = data?.rows.filter(({ supported }) => supported).length ?? 0;
+    const filteredCount = filtered.filter(({ supported }) => supported).length;
     const ready = data?.available;
     const busy = anyJobRunning() || pending || Boolean(qualityPending);
+    const allLabel = source.value === 'all' ? '检测全部' : '检测此订阅全部';
+    const count = selected.size
+      ? selectedSupported().length
+      : hasFilters
+        ? filteredCount
+        : allCount;
+    const scope = selected.size ? '检测选中' : hasFilters ? '检测筛选结果' : allLabel;
     start.disabled = !ready || !count || busy;
-    const scope = selected.size ? '更新选中' : source.value === 'all' ? '更新全部' : '更新此订阅';
-    start.querySelector('span').textContent = count ? `${scope} (${count})` : scope;
+    start.querySelector('span').textContent = `${scope} ${count} 个`;
+    allButton.hidden = !selected.size && !hasFilters;
+    allButton.disabled = !ready || !allCount || busy;
+    allButton.textContent = `${allLabel} ${allCount} 个`;
+    filteredButton.hidden = !selected.size || !hasFilters;
+    filteredButton.disabled = !ready || !filteredCount || busy;
+    filteredButton.textContent = `检测筛选结果 ${filteredCount} 个`;
     cancel.hidden = !updateRunning();
     cancel.disabled = pending;
     editSelected.disabled = !selected.size;
@@ -468,7 +567,7 @@ export function mountNodeStatus(container) {
       hint.textContent = '配置本地 Mihomo 引擎后可检测连通性和出口 IP。';
     } else {
       const mediaStep = data?.mediaAvailable
-        ? '连通的节点随后检测 Netflix 和 Disney+ 的 TLS 连通性。'
+        ? '连通的节点随后检测 AI API 的 HTTP 响应和流媒体 TLS。AI 检测无需密钥，未验证真实调用或流式输出。'
         : '';
       hint.textContent = `更新先通过 ipify 检测连通性和出口 IP。${mediaStep}`;
     }
@@ -476,6 +575,17 @@ export function mountNodeStatus(container) {
     qualityHint.textContent = data?.ipPureBatchAvailable
       ? '批量授权已启用。连通的节点最后查询 IPPure，风险分越低越好。'
       : '自动批量查询需要 IPPure 授权，可在纯净度列单独查询。风险分越低越好。';
+    if (aiMode) {
+      const candidates = data?.ai.find(({ id }) => id === serviceSelect.value)?.candidates ?? [];
+      const primary = candidates.find((node) => !node.backupOnly);
+      const backup = candidates.find((node) => node !== primary);
+      const summary = (node) =>
+        node
+          ? `${node.name}（${node.samples} 次，${node.successRate}%${node.samples < 3 ? '，观察中' : ''}）`
+          : '暂无';
+      aiPanel.querySelector('[data-ai-summary]').textContent =
+        `推荐主用　${summary(primary)}　 ·　备用　${summary(backup)}`;
+    }
     const progress = describeJob(data);
     if (progress !== jobView.dataset.markup) {
       jobView.innerHTML = progress;
@@ -537,7 +647,12 @@ export function mountNodeStatus(container) {
     if (pending) return;
     const cancelling = command === 'cancel';
     const body = cancelling ? { id: data.updateJob.id } : { sourceId: source.value };
-    if (!cancelling && selected.size) body.nodeIds = selectedSupported().map(({ id }) => id);
+    if (command === 'start' && selected.size)
+      body.nodeIds = selectedSupported().map(({ id }) => id);
+    else if (command === 'filtered' || (command === 'start' && hasFilters)) {
+      body.nodeIds = filtered.filter(({ supported }) => supported).map(({ id }) => id);
+    }
+    if (body.nodeIds?.length === 0) return;
     pending = true;
     actionError = '';
     renderError();
@@ -568,6 +683,28 @@ export function mountNodeStatus(container) {
         renderJob();
         renderRows();
       }
+    }
+  }
+
+  async function setAiPreference({ nodeId, service, role }) {
+    if (pending || anyJobRunning() || qualityPending) return;
+    pending = true;
+    actionError = '';
+    renderRows();
+    renderJob();
+    try {
+      await request('/api/advanced/node-status/tags', {
+        method: 'POST',
+        body: { nodeIds: [nodeId], aiPreference: { service, role } },
+      });
+      await refresh();
+    } catch (failure) {
+      actionError = failure.message;
+      renderError();
+    } finally {
+      pending = false;
+      renderRows();
+      renderJob();
     }
   }
 
@@ -611,9 +748,21 @@ export function mountNodeStatus(container) {
     if (event.target !== search && event.target !== multiplier) return;
     page = 0;
     renderRows();
+    renderJob();
   });
 
   container.addEventListener('change', ({ target }) => {
+    if (target.matches('[data-column]')) {
+      if (target.checked) extra.add(target.dataset.column);
+      else extra.delete(target.dataset.column);
+      renderRows();
+      return;
+    }
+    if (target === serviceSelect) {
+      renderRows();
+      renderJob();
+      return;
+    }
     if (target === source) {
       page = 0;
       selected.clear();
@@ -642,14 +791,36 @@ export function mountNodeStatus(container) {
   });
 
   container.addEventListener('click', (event) => {
+    const view = event.target.closest('[data-view]');
+    if (view) {
+      aiMode = view.dataset.view === 'ai';
+      for (const button of container.querySelectorAll('[data-view]'))
+        button.setAttribute('aria-pressed', String(button === view));
+      aiPanel.hidden = !aiMode;
+      picker.hidden = aiMode;
+      expanded = null;
+      page = 0;
+      renderRows();
+      renderJob();
+      return;
+    }
     const control = event.target.closest('[data-node-action]');
     if (!control || control.disabled || control.getAttribute('aria-disabled') === 'true') return;
     const { nodeAction } = control.dataset;
+    if (nodeAction === 'detail') {
+      expanded = expanded === control.dataset.nodeId ? null : control.dataset.nodeId;
+      renderRows();
+      return;
+    }
+    if (nodeAction === 'ai-preference') {
+      void setAiPreference(control.dataset);
+      return;
+    }
     if (nodeAction === 'ippure') {
       void queryQuality(control.dataset.nodeId);
       return;
     }
-    if (nodeAction === 'start' || nodeAction === 'cancel') {
+    if (['start', 'all', 'filtered', 'cancel'].includes(nodeAction)) {
       void run(nodeAction);
       return;
     }

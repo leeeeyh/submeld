@@ -91,11 +91,24 @@ Group filters support matching all or any conditions using source, protocol, mea
 
 Measured location is used in node names, for example `Source-日本-东京-涩谷-01`. Missing location levels are skipped, duplicate place names are merged, and duplicate node names receive a sequence number. Some locations retain the database's original language. Missing exit information is labeled as unconfirmed.
 
+## AI stability preset
+
+Run **Update all** in Node Status to probe the public API endpoints of OpenAI, Claude, and Gemini separately through each reachable node. The UI shows HTTP results, timestamps, and sample success rates over the last 24 hours. Probes require no API credentials and make no inference requests. HTTP reachability does not verify account permissions, browser access, or streaming completion.
+
+Candidates are ordered by explicit preference, at least three samples, HTTP success rate, and median exit latency. Candidates with fewer than three samples remain under observation. Open AI selection (AI 选线), choose a service, and use its primary, backup, and automatic buttons to set or clear preferences. Preferences apply globally; the dashboard follows the selected source, while publication uses the profile's source scope.
+
+Choose the **AI stability** preset in Export Configuration, preview, validate, and publish. It creates separate ordered fallback groups for OpenAI, Claude, and Gemini. Clients check HTTP status every 300 seconds and return to the preferred node when it recovers. SubMeld additionally classifies response types and authentication errors. Gemini may return 403 for missing credentials, so the client's status-only check cannot distinguish that response from a region restriction.
+
+Evidence expires after 24 hours or an observed exit IP change. Groups without eligible candidates use REJECT. Republish and update the client subscription after changing preferences or probe results. This version uses manually triggered probes; clients perform failover independently.
+
+
+Every export profile lists all published nodes with pagination and available probe status, including node-only formats.
+
 ## Node status
 
-The wide node-status table contains all cached nodes from enabled sources. Scope an update to a source or selected nodes.
+The default list shows the node name, source, connectivity, exit region, latency, recent success rate and last exit check. Expand the node name for details or select additional columns to compare. Run checks on selected nodes, all filtered matches across pages, or the full source. Each action displays its eligible node count. An explicit AI backup follows the eligible primary and remains available for failover if no primary qualifies.
 
-**更新全部** (Update all) first checks connectivity and exit IP. Successful nodes continue to location enrichment, Netflix / Disney+ TLS checks, and IPPure when batch access is enabled. Failed nodes skip downstream checks. The interface shows stage progress and supports cancellation.
+**检测全部** (Update all) first checks connectivity and exit IP. Successful nodes continue to location enrichment, Netflix / Disney+ TLS checks, and IPPure when batch access is enabled. Failed nodes skip downstream checks. The interface shows stage progress and supports cancellation.
 
 IPPure single-node queries and batch updates are configured separately. Batch calls are disabled by default and require explicit authorization from IPPure plus `SUBMELD_IPPURE_BATCH_AUTHORIZED=true`. The serialized queue observes request spacing and server rate limits. An available single-node query does not imply that Update all includes IPPure.
 

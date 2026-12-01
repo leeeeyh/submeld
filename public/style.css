@@ -1288,10 +1288,9 @@ details summary {
   overflow: auto;
 }
 .node-status-table {
-  --node-source-width: 150px;
-  width: 3330px;
+  width: 100%;
   border-spacing: 0;
-  table-layout: fixed;
+  table-layout: auto;
   overflow-wrap: anywhere;
   text-align: left;
   font-size: 13px;
@@ -1311,62 +1310,82 @@ details summary {
   color: var(--muted);
   font-weight: 620;
 }
-.node-status-table th[data-field='source'] {
-  width: var(--node-source-width);
+.node-status-table th {
+  white-space: nowrap;
 }
-.node-status-table th[data-field='name'] {
-  width: 205px;
+.node-status-table td[data-field='name'] {
+  min-width: 10rem;
 }
-.node-status-table th[data-field='connectivity'] {
-  width: 150px;
+.node-status-table td[data-field='source'] {
+  min-width: 5rem;
 }
-.node-status-table th[data-field='ip'] {
-  width: 174px;
+.node-status-table td {
+  min-width: 5.5rem;
 }
-.node-status-table th[data-field='location'] {
-  width: 200px;
+.node-view-switch {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--line);
 }
-.node-status-table th:is([data-field='protocol'], [data-field='multiplier']) {
-  width: 79px;
+.node-view-switch button {
+  padding: 8px 12px;
+  color: var(--muted);
+  border-bottom: 2px solid transparent;
 }
-.node-status-table th[data-field='timezone'] {
-  width: 160px;
+.node-view-switch button[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+  font-weight: 650;
 }
-.node-status-table th[data-field='purity'] {
-  width: 146px;
+.node-column-picker,
+.node-ai-panel {
+  padding: 12px 19px;
+  border-bottom: 1px solid var(--line);
 }
-.node-status-table th[data-field='residential'] {
-  width: 100px;
+.node-column-picker summary,
+.node-extra-filters summary {
+  width: fit-content;
+  cursor: pointer;
+  color: var(--accent);
 }
-.node-status-table th[data-field='origin'] {
-  width: 112px;
+.node-extra-filters[open] summary,
+.node-column-picker[open] summary {
+  margin-bottom: 10px;
 }
-.node-status-table th:is([data-field='netflix'], [data-field='disney']) {
-  width: 123px;
+.node-column-picker > div,
+.node-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 10px 16px;
 }
-.node-status-table th[data-field='latency'] {
-  width: 90px;
+.node-column-picker label {
+  display: flex;
+  gap: 6px;
+  align-items: center;
 }
-.node-status-table th[data-field='stability'] {
-  width: 138px;
+.node-column-picker input {
+  width: auto;
 }
-.node-status-table th[data-field='asn'] {
-  width: 105px;
+.node-detail-grid {
+  margin: 8px;
 }
-.node-status-table th[data-field='organization'] {
-  width: 176px;
+.node-detail-grid dt,
+.node-ai-panel small {
+  color: var(--muted);
 }
-.node-status-table th:is([data-field='tags'], [data-field='endpoint']) {
-  width: 219px;
+.node-detail-grid dd {
+  margin: 4px 0;
 }
-.node-status-table th[data-field='checked'] {
-  width: 128px;
+.node-expand {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  color: var(--accent);
+  font-weight: 600;
+  text-align: left;
 }
-.node-status-table th[data-field='quality-ip'] {
-  width: 186px;
-}
-.node-status-table th[data-field='quality-checked'] {
-  width: 145px;
+.node-ai-panel label {
+  max-width: 15rem;
 }
 .node-status-table :is(td, th):first-child {
   padding-left: 14px;
@@ -1390,21 +1409,13 @@ details summary {
   flex: none;
   margin-top: 2px;
 }
-@media (min-width: 986px) {
-  .node-status-table :is(th, td):is([data-field='source'], [data-field='name']) {
+@media (min-width: 700px) {
+  .node-status-table :is(th, td)[data-field='name'] {
     position: sticky;
-  }
-  .node-status-table [data-field='source'] {
     left: 0;
-  }
-  .node-status-table [data-field='name'] {
-    left: var(--node-source-width);
-    box-shadow: 2px 0 3px #17232214;
-  }
-  .node-status-table td:is([data-field='source'], [data-field='name']) {
     z-index: 1;
   }
-  .node-status-table th:is([data-field='source'], [data-field='name']) {
+  .node-status-table th[data-field='name'] {
     z-index: 3;
   }
 }

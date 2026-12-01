@@ -3,7 +3,8 @@ import { createConnection } from 'node:net';
 import { connect as connectTls } from 'node:tls';
 import { SocksClient } from 'socks';
 import { AppError } from '../domain/errors.mjs';
-import { MEDIA_CHECK_SERVICES, MEDIA_HOSTS } from '../domain/node-media.mjs';
+import { checkAiHttp } from './ai-probe.mjs';
+import { MEDIA_CHECK_SERVICES, SERVICE_CHECKS, MEDIA_HOSTS } from '../domain/node-media.mjs';
 import { createNodeProbe } from './exit-probe.mjs';
 
 const TIMEOUT_MS = 6500;
@@ -46,7 +47,7 @@ export async function checkMediaTls(proxyUrl, host, signal) {
 export function createMediaProbe(binary, { handshake = checkMediaTls } = {}) {
   if (!binary) return null;
   return async (node, { services = MEDIA_CHECK_SERVICES, signal, upstreamProxy } = {}) => {
-    if (services.some((service) => !MEDIA_CHECK_SERVICES.includes(service))) {
+    if (services.some((service) => !SERVICE_CHECKS.includes(service))) {
       throw new AppError('所选流媒体服务不支持自动检测');
     }
     return createNodeProbe(binary, async (proxy, parentSignal) => {
@@ -55,6 +56,8 @@ export function createMediaProbe(binary, { handshake = checkMediaTls } = {}) {
           const timeout = AbortSignal.timeout(TIMEOUT_MS);
           const requestSignal = parentSignal ? AbortSignal.any([parentSignal, timeout]) : timeout;
           try {
+            if (!MEDIA_HOSTS[service])
+              return [service, await checkAiHttp(proxy, service, requestSignal)];
             await handshake(proxy, MEDIA_HOSTS[service], requestSignal);
             return [service, { status: 'reachable', detail: 'TLS 握手成功' }];
           } catch {

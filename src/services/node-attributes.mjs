@@ -3,6 +3,7 @@ import { isIP } from 'node:net';
 import ipaddr from 'ipaddr.js';
 import { AppError } from '../domain/errors.mjs';
 import { connectionFields } from '../domain/node-identity.mjs';
+import { AI_SERVICES } from '../domain/node-ai.mjs';
 import { MEDIA_SERVICES } from '../domain/node-media.mjs';
 
 export const MEDIA_PROBE_STATUSES = Object.freeze([
@@ -142,14 +143,14 @@ function stability(samples) {
   };
 }
 
-function mediaEntry(observation, snapshot, time) {
+function mediaEntry(observation, snapshot, time, lifetime = MEDIA_LIFETIME) {
   if (!observation) return null;
   const { generation, ...fields } = observation;
   const checkedAt = Date.parse(fields.checkedAt);
   const stale =
     generation !== (snapshot.exit?.generation ?? 0) ||
     !Number.isFinite(checkedAt) ||
-    time - checkedAt > MEDIA_LIFETIME;
+    time - checkedAt > lifetime;
   return { ...fields, stale };
 }
 
@@ -196,7 +197,12 @@ export function nodeAttributesService({ store, now = Date.now }) {
         return [
           service,
           {
-            probe: mediaEntry(current?.probe, snapshot, time),
+            probe: mediaEntry(
+              current?.probe,
+              snapshot,
+              time,
+              AI_SERVICES.some(({ id }) => id === service) ? DAY : MEDIA_LIFETIME,
+            ),
             confirmation: mediaEntry(current?.confirmation, snapshot, time),
           },
         ];
@@ -269,10 +275,34 @@ export function nodeAttributesService({ store, now = Date.now }) {
         const media = { ...snapshot.media };
         for (const service of services) {
           const { status, detail } = observations[service];
+          const isAi = AI_SERVICES.some(({ id }) => id === service);
+          const history = isAi
+            ? [
+                ...(media[service]?.history ?? []).filter(
+                  (sample) =>
+                    now() - sample.at < DAY &&
+                    sample.generation === (snapshot.exit?.generation ?? 0),
+                ),
+                {
+                  at: now(),
+                  ok: status === 'reachable',
+                  generation: snapshot.exit?.generation ?? 0,
+                },
+              ].slice(-MAX_SAMPLES)
+            : [];
+          const evidence = isAi
+            ? {
+                samples: history.length,
+                successRate:
+                  Math.round((1000 * history.filter(({ ok }) => ok).length) / history.length) / 10,
+              }
+            : {};
           media[service] = {
             ...media[service],
+            ...(isAi && { history }),
             probe: {
               status,
+              ...evidence,
               checkedAt,
               detail: visibleText(detail)?.slice(0, 200) ?? null,
               generation: snapshot.exit?.generation ?? 0,
@@ -324,5 +354,33 @@ export function nodeAttributesService({ store, now = Date.now }) {
     });
   }
 
-  return { describe, edit, recordSample, recordMedia };
+  function preferAi(entries, selected, service, role) {
+    if (
+      !AI_SERVICES.some(({ id }) => id === service) ||
+      !['primary', 'backup', 'auto'].includes(role)
+    ) {
+      throw new AppError('AI 主备选择无效');
+    }
+    store.transaction(() => {
+      const key = secret(true);
+      const selectedId = fingerprint(selected.sourceId, selected.node, key);
+      const ids = new Set(entries.map(({ sourceId, node }) => fingerprint(sourceId, node, key)));
+      for (const id of ids) {
+        const snapshot = optional(id)?.snapshot;
+        if (id !== selectedId && !snapshot?.tags?.includes(`${service}-${role}`)) continue;
+        write(id, (current) => {
+          const tags = (current.tags ?? []).filter((tag) =>
+            id === selectedId
+              ? ![`${service}-primary`, `${service}-backup`].includes(tag)
+              : tag !== `${service}-${role}`,
+          );
+          if (id === selectedId && role !== 'auto') tags.push(`${service}-${role}`);
+          if (tags.length > MAX_TAGS) throw new AppError(`单个节点最多保留 ${MAX_TAGS} 个标签`);
+          return { ...current, tags };
+        });
+      }
+    });
+  }
+
+  return { describe, edit, recordSample, recordMedia, preferAi };
 }

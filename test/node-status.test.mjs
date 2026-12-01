@@ -479,7 +479,7 @@ test('unified update runs enabled stages in order, scopes to explicit rows, and 
       return { countryCode: 'US' };
     },
     async mediaProbe(proxy, { services }) {
-      assert.deepEqual(services, ['netflix', 'disney']);
+      assert.deepEqual(services, ['netflix', 'disney', 'openai', 'claude', 'gemini']);
       calls.push(['media', proxy.name]);
       return Object.fromEntries(
         services.map((id) => [id, { status: 'reachable', detail: 'fixture' }]),
@@ -871,7 +871,7 @@ test('unified update skips all downstream work after all exits fail, yet complet
   assert.equal(updateJob.failed, 2);
   assert.equal(updateJob.ok, 0);
   assert.deepEqual(updateJob.stages.media, {
-    services: ['netflix', 'disney'],
+    services: ['netflix', 'disney', 'openai', 'claude', 'gemini'],
     total: 2,
     completed: 2,
     ok: 0,
@@ -937,7 +937,7 @@ test('unified update uses only successful exits from this run and preserves skip
   const succeeded = rows.find(({ id }) => id === ids[1]);
   assert.deepEqual(calls, [
     ['location', '192.0.2.2'],
-    ['media', 'Test node 2', 'netflix', 'disney'],
+    ['media', 'Test node 2', 'netflix', 'disney', 'openai', 'claude', 'gemini'],
     ['quality', 'Test node 2'],
   ]);
   assert.equal(updateJob.completed, updateJob.total);

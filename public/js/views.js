@@ -226,7 +226,7 @@ function memberDetails(node) {
     <td>${escape(node.sourceName || '—')}</td>
     <td><code>${escape(node.protocol || node.type || '—')}</code></td>
     <td>${escape(location || '—')}</td>
-    <td>${CONNECTION_LABELS[node.status] || '—'}</td>
+    <td>${CONNECTION_LABELS[node.status] || '未检测'}</td>
     <td>${Number.isFinite(node.multiplier) ? `${escape(node.multiplier)}×` : '—'}</td>
     <td>${escape(rate)}${Number.isFinite(stability?.samples) ? `<small>${escape(stability.samples)} 次</small>` : ''}</td>
     <td>${escape(median)}</td>
@@ -388,6 +388,10 @@ export function profiles(state, preview, history, selectedId = 'default') {
         </div>
         ${history(profile)}
         ${preview ? groupPreview(preview, profile.target === 'mihomo' && Boolean(state.routing.groupFilterFields?.length)) : emptyState('file-code', '暂无草稿预览', '')}
+        ${preview?.total ? `<section class="profile-group" data-profile-group="">
+          <div class="panel-header"><div><h3>全部节点 · ${numeral(preview.total)}</h3><p>已发布节点及已有检测信息；未检测不代表不可用。</p></div><a class="text-link" href="#node-status">节点检测</a></div>
+          <div data-group-members></div>
+        </section>` : ''}
         ${rulePreview(preview?.rules)}
         ${profile.active && preview?.rules?.length ? `<form class="domain-check" id="domain-form" data-id="${escape(profile.id)}"><label>已发布配置的分流查询<input name="domain" placeholder="chatgpt.com" required spellcheck="false"></label><button type="submit" class="button">查询</button><p class="form-error" hidden role="alert"></p><div data-tool-result class="feature-result" hidden></div></form>` : ''}
         <div class="panel-end">${action('下载配置', 'download-simple', 'download-profile', profile.id, 'quiet', !profile.active)}

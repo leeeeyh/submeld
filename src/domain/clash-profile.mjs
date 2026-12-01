@@ -1,4 +1,5 @@
 import { stringify } from 'yaml';
+import { AI_SERVICES, aiCandidates } from './node-ai.mjs';
 import {
   buildCityGroups,
   CITY_RESERVED_NAMES,
@@ -14,6 +15,11 @@ import { REGIONS, regionOf } from './regions.mjs';
 import { toClashRule } from './routing-rules.mjs';
 
 export const PRESETS = [
+  {
+    id: 'ai-stable',
+    label: 'AI 稳定优先',
+    description: '独立 AI 服务主备组，按有效 HTTP 检测与稳定性排序；可用时保持首选线路。',
+  },
   {
     id: 'smart',
     label: '智能分流',
@@ -98,6 +104,10 @@ const SMART_SERVICES = [
 ];
 const PRESET_SERVICES = {
   smart: SMART_SERVICES,
+  'ai-stable': [
+    ...AI_SERVICES.map((service) => ({ ...service, defaultTarget: 'proxy' })),
+    ...SMART_SERVICES.slice(1),
+  ],
   proxy: [],
   qx: [
     { ...SMART_SERVICES[0], geosites: ['category-ai-!cn'] },
@@ -109,7 +119,11 @@ const PRESET_SERVICES = {
 export const ROUTING_SERVICES_BY_PRESET = Object.fromEntries(
   Object.entries(PRESET_SERVICES).map(([preset, services]) => [
     preset,
-    services.map(({ id, name }) => [id, name]),
+    services
+      .filter(
+        ({ id }) => preset !== 'ai-stable' || !AI_SERVICES.some((service) => service.id === id),
+      )
+      .map(({ id, name }) => [id, name]),
   ]),
 );
 export const ROUTING_SERVICES = ROUTING_SERVICES_BY_PRESET.smart;
@@ -526,7 +540,7 @@ function buildCityClash(nodes, routing, locations) {
 export function buildClash(
   nodes,
   preset,
-  { regions = true, routing = {}, taggedNodes = [], locations } = {},
+  { regions = true, routing = {}, taggedNodes = [], locations, details = new Map() } = {},
 ) {
   if (preset === 'qx-regions') return buildCityClash(nodes, routing, locations);
   const targets = nodes.map(({ name }) => name);
@@ -590,12 +604,27 @@ export function buildClash(
     ...Array.from(regional, ([region, proxies]) => testGroup(region, proxies)),
     ...(tagGroup ? [tagGroup] : []),
     { name: OVERSEAS, type: 'select', proxies: [SELECT, ...selectors] },
-    ...services.map((service) => ({
-      name: service.name,
-      type: 'select',
-      proxies: [...new Set([defaultFor(service), OVERSEAS, SELECT, ...selectors, 'DIRECT'])],
-    })),
+    ...services.map((service) =>
+      preset === 'ai-stable' && AI_SERVICES.some(({ id }) => id === service.id)
+        ? {
+            name: service.name,
+            type: 'fallback',
+            proxies: aiCandidates([...details.values()], service.id).map(({ name }) => name),
+            url: service.url,
+            'expected-status': service.expectedStatus ?? '200/401',
+            interval: 300,
+            lazy: false,
+          }
+        : {
+            name: service.name,
+            type: 'select',
+            proxies: [...new Set([defaultFor(service), OVERSEAS, SELECT, ...selectors, 'DIRECT'])],
+          },
+    ),
   ];
+  for (const group of groups) {
+    if (!group.proxies.length) group.proxies = ['REJECT'];
+  }
   const final = services.find(({ id }) => id === 'final')?.name ?? OVERSEAS;
   const rules = [
     ...PRIVATE_RULES,

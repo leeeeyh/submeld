@@ -157,12 +157,10 @@ export function profileService({
       const exported = exportSourceNodes(record);
       return {
         name: source.name,
-        nodes: preset
-          ? exported.map((original) => ({
-              ...original,
-              [ORIGIN]: { id, sourceName: source.name, original, key: nodeConnectionKey(original) },
-            }))
-          : exported,
+        nodes: exported.map((original) => ({
+          ...original,
+          [ORIGIN]: { id, sourceName: source.name, original, key: nodeConnectionKey(original) },
+        })),
       };
     });
     const emptyAfterConnectivity = usable.length > 0 && batches.every(({ nodes }) => !nodes.length);
@@ -178,8 +176,8 @@ export function profileService({
       nodes = nodes.map(({ _subName, _subDisplayName, id, ...node }) => node);
     }
     nodes = mergeNodes([{ name: config.name, nodes }], preset);
-    const origins = preset ? originsByConnection(merged) : null;
-    const qualities = preset ? nodeQualities?.() : null;
+    const origins = originsByConnection(merged);
+    const qualities = nodeQualities?.();
     const entries = origins
       ? nodes.map(({ [ORIGIN]: retained, ...node }) => {
           const key = nodeConnectionKey(node);
@@ -213,7 +211,12 @@ export function profileService({
       : [];
     const clash =
       (nodes.length || emptyAfterConnectivity) && config.target === 'mihomo'
-        ? buildClash(nodes, preset, { ...config, taggedNodes, locations: renamed?.locations })
+        ? buildClash(nodes, preset, {
+            ...config,
+            taggedNodes,
+            details,
+            locations: renamed?.locations,
+          })
         : null;
     const filters = config.routing?.groupFilters;
     const groupSelection = preset === 'qx-regions' ? CITY_SERVICE_GROUPS : undefined;
@@ -503,7 +506,29 @@ export function profileService({
         ...summarizeRouting(clash, details, active.config.routing?.groupFilters),
       };
     }
-    return { ...preview, staleSources, active: metadata(active) };
+    // Keep membership from the published artifact, but show current measurements.
+    const publishedNodes = active.conversionNodes ??
+      parseSubscription((active.dataset ?? active.artifact).text).nodes;
+    const origins = new Map();
+    for (const source of selected) {
+      for (const node of source.snapshot?.nodes ?? []) {
+        const key = nodeConnectionKey(node);
+        origins.set(key, origins.has(key) ? null : { source, node });
+      }
+    }
+    const qualities = nodeQualities?.();
+    const previousDetails = new Map((preview.nodeDetails ?? []).map((node) => [node.name, node]));
+    const details = publishedNodes.map((node) => {
+      const key = nodeConnectionKey(node);
+      const origin = node['dialer-proxy'] ? null : origins.get(key);
+      const attributes = origin ? nodeAttributes?.describe(origin.source.id, origin.node) : null;
+      return {
+        ...(previousDetails.get(node.name) ?? nodeDetails(node)),
+        ...(origin ? nodeDetails(node, origin.source.config.name, attributes) : {}),
+        quality: origin ? qualities?.get(origin.source.id)?.get(key) : undefined,
+      };
+    });
+    return { ...preview, nodeDetails: details, staleSources, active: metadata(active) };
   }
 
   async function editGroupFilter(id, { name, filter } = {}) {

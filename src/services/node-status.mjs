@@ -4,7 +4,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { domainToASCII } from 'node:url';
 import { AppError } from '../domain/errors.mjs';
 import { canonicalValue, nodeConnectionKey } from '../domain/node-identity.mjs';
-import { MEDIA_CHECK_SERVICES } from '../domain/node-media.mjs';
+import { AI_SERVICES, aiCandidates } from '../domain/node-ai.mjs';
+import { MEDIA_CHECK_SERVICES, SERVICE_CHECKS } from '../domain/node-media.mjs';
 import { timeZoneName } from '../domain/time-zone.mjs';
 import { connectivityKey } from '../domain/source-export.mjs';
 import { isProbeSupported } from './exit-probe.mjs';
@@ -289,7 +290,23 @@ export function nodeStatusService({
   function view(sourceId = 'all') {
     const data = index();
     prune(data.rows);
+    const rows = scopedRows(data, sourceId).map(publicRow);
+    const ai = AI_SERVICES.map(({ id, name }) => ({
+      id,
+      name,
+      candidates: aiCandidates(
+        rows.map((row) => ({ ...row.attributes, name: row.name, id: row.id })),
+        id,
+      ).map((node) => ({
+        id: node.id,
+        name: node.name,
+        backupOnly: node.tags?.includes(`${id}-backup`) === true,
+        samples: node.media[id].probe.samples,
+        successRate: node.media[id].probe.successRate,
+      })),
+    }));
     return {
+      ai,
       available: !stopped && typeof probe === 'function',
       ipPureAvailable: !stopped && typeof checkQuality === 'function',
       ipPureBatchAvailable: !stopped && typeof checkQualityBatch === 'function',
@@ -298,13 +315,25 @@ export function nodeStatusService({
       job: latest && { ...latest },
       mediaJob: mediaLatest && { ...mediaLatest },
       updateJob: updateState(),
-      rows: scopedRows(data, sourceId).map(publicRow),
+      rows,
     };
   }
 
-  function editTags({ nodeIds, tags, operation, playback } = {}) {
+  function editTags({ nodeIds, tags, operation, playback, aiPreference } = {}) {
     if (stopped || !attributes) throw new AppError('节点标签服务不可用', 503);
-    const rows = select([...index().rows.values()], nodeIds);
+    const allRows = [...index().rows.values()];
+    const rows = select(allRows, nodeIds);
+    if (aiPreference) {
+      if (rows.length !== 1) throw new AppError('请选择一个 AI 主备节点');
+      const entry = ({ info, node }) => ({ sourceId: info.sourceId, node });
+      attributes.preferAi(
+        allRows.map(entry),
+        entry(rows[0]),
+        aiPreference.service,
+        aiPreference.role,
+      );
+      return { rows: rows.map(publicRow) };
+    }
     attributes.edit(
       rows.map(({ info, node }) => ({ sourceId: info.sourceId, node })),
       {
@@ -607,7 +636,7 @@ export function nodeStatusService({
     if (
       !Array.isArray(services) ||
       !services.length ||
-      services.some((service) => !MEDIA_CHECK_SERVICES.includes(service))
+      services.some((service) => !SERVICE_CHECKS.includes(service))
     ) {
       throw new AppError('请选择要检测的流媒体服务');
     }
@@ -691,7 +720,7 @@ export function nodeStatusService({
         await work(phase, rows, runNode, concurrency);
         eligible = rows.filter(({ info: row }) => phase.successful.has(row.id));
       } else if (name === 'media') {
-        phase.info.services = MEDIA_CHECK_SERVICES;
+        phase.info.services = SERVICE_CHECKS;
         for (const { info: row } of eligible) mediaStates.set(row.id, 'queued');
         await work(phase, eligible, runMedia, mediaConcurrency);
       } else {

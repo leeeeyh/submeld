@@ -84,13 +84,16 @@ function renderProfileGroup(name) {
   const expanded = profileMemberPages.has(name);
   const toggle = section.querySelector('[data-action="toggle-group-members"]');
   const panel = section.querySelector('[data-group-members]');
-  toggle.setAttribute('aria-expanded', String(expanded));
+  toggle?.setAttribute('aria-expanded', String(expanded));
   panel.hidden = !expanded;
   if (!expanded) {
     panel.replaceChildren();
     return;
   }
-  const group = preview.groups.find((item) => item.name === name);
+  const group = name === ''
+    ? { name: '', members: [...profileNodes.keys()] }
+    : preview.groups.find((item) => item.name === name);
+  if (!group) return;
   const routesOpen = panel.querySelector('.profile-route-members')?.open;
   const detail = views.profileGroupDetails(
     group,
@@ -129,6 +132,7 @@ function render() {
     profileNodes = new Map(
       (preview?.nodeDetails ?? preview?.nodes ?? []).map((node) => [node.name, node]),
     );
+    if (!profileMemberPages.has('')) profileMemberPages.set('', 0);
     for (const name of profileMemberPages.keys()) renderProfileGroup(name);
     const list = app.querySelector('.profiles-nav');
     const selected = list?.querySelector('[aria-current="true"]');
